@@ -1,0 +1,107 @@
+# The generic façade's wire contract: an OpenAPI 3.1 excerpt, written by hand.
+# For a provider façade this file is an excerpt of the vendor's published
+# description, kept with the URL and date it was taken from.
+openapi: 3.1.0
+info:
+    title: Generic façade
+    version: '1'
+paths:
+    /generic/v1/people:
+        get:
+            responses:
+                '200':
+                    content:
+                        application/json:
+                            schema: {$ref: '#/components/schemas/PeoplePage'}
+    /generic/v1/containers:
+        get:
+            responses:
+                '200':
+                    content:
+                        application/json:
+                            schema: {$ref: '#/components/schemas/ContainerPage'}
+    /generic/v1/messages:
+        get:
+            responses:
+                '200':
+                    content:
+                        application/json:
+                            schema: {$ref: '#/components/schemas/MessagePage'}
+        post:
+            responses:
+                '201':
+                    content:
+                        application/json:
+                            schema: {$ref: '#/components/schemas/MessageCreated'}
+components:
+    schemas:
+        Error:
+            type: object
+            required: [error]
+            additionalProperties: false
+            properties:
+                error:
+                    type: object
+                    required: [code, message]
+                    additionalProperties: false
+                    properties:
+                        code: {type: string}
+                        message: {type: string}
+        Person:
+            type: object
+            required: [id, name]
+            additionalProperties: false
+            properties:
+                id: {type: string}
+                name: {type: string}
+                email: {type: string}
+        Container:
+            type: object
+            required: [id, kind, name, visibility, members]
+            additionalProperties: false
+            properties:
+                id: {type: string}
+                kind: {type: string}
+                name: {type: string}
+                visibility: {type: string, enum: [public, private]}
+                members: {type: array, items: {type: string}}
+        Message:
+            type: object
+            required: [id, container, author, text, created_at, updated_at, thread]
+            additionalProperties: false
+            properties:
+                id: {type: string}
+                container: {type: string}
+                author: {type: string}
+                text: {type: string}
+                created_at: {type: string}
+                updated_at: {type: string}
+                thread: {type: [string, 'null']}
+        PeoplePage:
+            type: object
+            required: [items, total, offset]
+            additionalProperties: false
+            properties:
+                items: {type: array, items: {$ref: '#/components/schemas/Person'}}
+                total: {type: integer}
+                offset: {type: integer}
+        ContainerPage:
+            type: object
+            required: [items, next_cursor]
+            additionalProperties: false
+            properties:
+                items: {type: array, items: {$ref: '#/components/schemas/Container'}}
+                next_cursor: {type: [string, 'null']}
+        MessagePage:
+            type: object
+            required: [items, next_cursor]
+            additionalProperties: false
+            properties:
+                items: {type: array, items: {$ref: '#/components/schemas/Message'}}
+                next_cursor: {type: [string, 'null']}
+        MessageCreated:
+            type: object
+            required: [item]
+            additionalProperties: false
+            properties:
+                item: {$ref: '#/components/schemas/Message'}

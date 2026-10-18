@@ -1,0 +1,117 @@
+# Larkspur Freight: a fictional regional freight company. Every name, address
+# and token here is invented fixture data.
+installation:
+    id: T-LARK01
+    name: Larkspur Freight
+
+# The clock starts here; messages after it appear as the clock advances.
+start: '2026-03-02T09:00:00Z'
+
+people:
+-   key: ada
+    name: Ada Okafor
+    email: ada.okafor@larkspur.example
+    handles: {generic: U100}
+-   key: bruno
+    name: Bruno Lindqvist
+    email: bruno.lindqvist@larkspur.example
+    handles: {generic: U101}
+-   key: chen
+    name: Chen Wei
+    email: chen.wei@larkspur.example
+    email_hidden: true
+    handles: {generic: U102}
+-   key: dara
+    name: Dara Murphy
+    email: dara.murphy@larkspur.example
+    handles: {generic: U103}
+
+containers:
+-   id: C200
+    kind: channel
+    name: ops
+    visibility: public
+    members: [ada, bruno, chen, dara]
+-   id: C201
+    kind: channel
+    name: incident-review
+    visibility: private
+    members: [ada, chen]
+-   id: C202
+    kind: channel
+    name: fleet
+    visibility: public
+    members: [bruno, dara]
+
+messages:
+-   id: M1
+    container: C200
+    author: ada
+    at: '2026-03-02T08:05:00Z'
+    text: Dock 4 scanner is down again, see OPS-112.
+-   id: M2
+    container: C200
+    author: bruno
+    at: '2026-03-02T08:07:00Z'
+    thread: M1
+    text: Restarted it. If it drops again we swap the unit.
+-   id: M3
+    container: C200
+    author: chen
+    at: '2026-03-02T08:20:00Z'
+    thread: M1
+    text: Swapped the unit, logged under OPS-115.
+-   id: M4
+    container: C201
+    author: ada
+    at: '2026-03-02T08:30:00Z'
+    text: 'Root cause for OPS-112: firmware 2.3 on the handhelds.'
+-   id: M5
+    container: C201
+    author: chen
+    at: '2026-03-02T08:31:00Z'
+    thread: M4
+    text: Agreed, rollback to 2.2 planned for Thursday.
+-   id: M6
+    container: C202
+    author: dara
+    at: '2026-03-02T08:40:00Z'
+    text: Truck 17 is back from service, tyres replaced.
+    edits:
+    -   at: '2026-03-02T09:15:00Z'
+        text: Truck 17 is back from service, tyres and brakes replaced.
+-   id: M7
+    container: C200
+    author: dara
+    at: '2026-03-02T09:30:00Z'
+    thread: M1
+    text: Dock 4 scanner has been fine since the swap.
+-   id: M8
+    container: C201
+    author: ada
+    at: '2026-03-02T09:45:00Z'
+    text: Rollback done on all handhelds, closing OPS-112.
+
+tokens:
+-   token: emu-ada
+    person: ada
+    scopes: [people:read, containers:read, messages:read, messages:write]
+-   token: emu-bruno
+    person: bruno
+    scopes: [people:read, containers:read, messages:read]
+-   token: emu-chen
+    person: chen
+    scopes: [people:read, containers:read, messages:read]
+-   token: emu-dara-people-only
+    person: dara
+    scopes: [people:read]
+-   token: emu-dara-expired
+    person: dara
+    scopes: [people:read, containers:read, messages:read]
+    expires_at: '2026-03-01T00:00:00Z'
+
+oauth_clients:
+-   client_id: larkspur-sync
+    client_secret: emu-client-secret
+    redirect_uris: [http://localhost:8000/oauth/callback]
+    scopes: [people:read, containers:read, messages:read, messages:write]

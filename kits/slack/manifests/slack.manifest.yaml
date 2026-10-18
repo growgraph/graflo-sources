@@ -1,0 +1,190 @@
+# The Slack kit's manifest.
+#
+# People and channels are vertices. Messages are not: the lander keeps each one
+# in the lake, and it comes back through the `source_records` push connector as
+# a SourceRecord attributed to its author's Agent. Memberships are read for the
+# authorization snapshot (access.yaml) and write nothing here.
+schema:
+    metadata:
+        name: slack
+        version: "0.1.0"
+        description: Slack people, channels and message provenance.
+    core_schema:
+        vertex_config:
+            vertices:
+            -   name: Agent
+                description: A person; keyed by email, so one person is one Agent across tools.
+                semantics:
+                    iri: http://www.w3.org/ns/prov#Agent
+                    exact_match: [http://www.w3.org/ns/prov#Agent]
+                properties:
+                -   {name: agent_id, type: STRING}
+                -   {name: label, type: STRING}
+                -   {name: agent_kind, type: STRING}
+                -   {name: email, type: STRING}
+                -   {name: slack_id, type: STRING}
+                identity: [agent_id]
+                secondary_identities:
+                -   {name: by_slack_id, fields: [slack_id]}
+            -   name: Channel
+                description: A Slack channel; a private one is readable by its members only.
+                properties:
+                -   {name: channel_id, type: STRING}
+                -   {name: name, type: STRING}
+                -   {name: is_private, type: BOOL}
+                identity: [channel_id]
+            -   name: SourceRecord
+                description: >-
+                    A message: where its text is in the lake and a hash of it, never
+                    the text.
+                semantics:
+                    iri: http://www.w3.org/ns/prov#Entity
+                    exact_match: [http://www.w3.org/ns/prov#Entity]
+                properties:
+                -   {name: source_record_id, type: STRING}
+                -   {name: source_uri, type: STRING}
+                -   {name: media_type, type: STRING}
+                -   {name: content_hash, type: STRING}
+                -   {name: retrieved_at, type: DATETIME}
+                -   {name: lake_key, type: STRING}
+                -   {name: lake_pointer, type: STRING}
+                -   {name: thread_id, type: STRING}
+                -   {name: zone_key, type: STRING}
+                identity: [source_record_id]
+        edge_config:
+            edges:
+            -   source: SourceRecord
+                target: Agent
+                relation: wasAttributedTo
+                semantics:
+                    iri: http://www.w3.org/ns/prov#wasAttributedTo
+                    exact_match: [http://www.w3.org/ns/prov#wasAttributedTo]
+                properties:
+                -   {name: role, type: STRING}
+    db_profile: {}
+
+ingestion_model:
+    resources:
+    # The email is under `profile`, which the nested step reads alone, so `slack_id`
+    # comes from the person's messages (source_records). A person without a
+    # visible email is not written.
+    -   name: users
+        pipeline:
+        -   descend:
+                key: profile
+                apply:
+                -   vertex: Agent
+                    from: {agent_id: email, email: email, label: real_name}
+
+    -   name: channels
+        pipeline:
+        -   vertex: Channel
+            from: {channel_id: id, name: name, is_private: is_private}
+
+    -   name: channel_members
+        pipeline:
+        -   vertex: Channel
+            from: {channel_id: channel}
+            lookup_only: true
+
+    -   name: history
+        pipeline:
+        -   vertex: Channel
+            from: {channel_id: channel}
+            lookup_only: true
+
+    -   name: replies
+        pipeline:
+        -   vertex: Channel
+            from: {channel_id: channel}
+            lookup_only: true
+
+    # One row per message, from graflo_sources: the author's Agent is keyed by
+    # `author_key` (email) and gains `slack_id` from `author_id`.
+    -   name: source_records
+        pipeline:
+        -   vertex: SourceRecord
+        -   vertex: Agent
+            from: {agent_id: author_key, slack_id: author_id}
+        -   edge:
+                from: SourceRecord
+                to: Agent
+                relation: wasAttributedTo
+
+bindings:
+    connectors:
+    -   name: slack_users
+        resource_name: users
+        path: /users.list
+        retries: 3
+        params: {limit: 200}
+        pagination: &slack_cursor
+            request:
+                strategy: cursor
+                cursor_param: cursor
+            response:
+                records_path: members
+                cursor_path: response_metadata.next_cursor
+                ok_path: ok
+                error_path: error
+
+    -   name: slack_channels
+        resource_name: channels
+        path: /conversations.list
+        retries: 3
+        params: {types: "public_channel,private_channel", exclude_archived: true, limit: 200}
+        pagination:
+            request:
+                strategy: cursor
+                cursor_param: cursor
+            response:
+                records_path: channels
+                cursor_path: response_metadata.next_cursor
+                ok_path: ok
+                error_path: error
+
+    -   name: slack_channel_members
+        resource_name: channel_members
+        path: /conversations.members
+        params: {channel: "{channel}", limit: 200}
+        parent: {connector: slack_channels, fields: {channel: id}}
+        pagination: *slack_cursor
+
+    -   name: slack_history
+        resource_name: history
+        path: /conversations.history
+        params: {channel: "{channel}", limit: 200}
+        parent: {connector: slack_channels, fields: {channel: id}}
+        pagination: &slack_messages
+            request:
+                strategy: cursor
+                cursor_param: cursor
+            response:
+                records_path: messages
+                cursor_path: response_metadata.next_cursor
+                ok_path: ok
+                error_path: error
+        watermark:
+            field: ts
+            param: oldest
+
+    # Only messages that start a thread carry `thread_ts`; the others get no request.
+    -   name: slack_replies
+        resource_name: replies
+        path: /conversations.replies
+        params: {channel: "{channel}", ts: "{thread}", limit: 200}
+        parent: {connector: slack_history, fields: {channel: channel, thread: thread_ts}}
+        pagination: *slack_messages
+        watermark:
+            field: ts
+            param: oldest
+
+    -   name: source_records
+        kind: push
+
+    resource_connector:
+    -   {resource: source_records, connector: source_records}
+
+    connector_connection:
+    -   {connector: slack_users, conn_proxy: slack_source}
+    -   {connector: slack_channels, conn_proxy: slack_source}

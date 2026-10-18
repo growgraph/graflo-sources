@@ -1,0 +1,155 @@
+# Kestrel Pumps: a fictional maker of industrial pumps, seen from its support
+# team. Every name, address, ticket key and token here is invented fixture data.
+#
+# The people list is shared by every façade: a person's email is the same in
+# each tool, and `handles` holds their id per façade.
+installation:
+    id: T0KESTREL
+    name: Kestrel Pumps
+
+start: '2026-10-16T09:00:00Z'
+
+people:
+-   key: ann
+    name: Ann Becker
+    email: ann.becker@kestrel-pumps.example
+    handles: {slack: U0ANNBECK}
+-   key: ravi
+    name: Ravi Menon
+    email: ravi.menon@kestrel-pumps.example
+    handles: {slack: U0RAVIMEN}
+-   key: mei
+    name: Mei Tanaka
+    email: mei.tanaka@kestrel-pumps.example
+    handles: {slack: U0MEITANA}
+-   key: jonas
+    name: Jonas Weber
+    email: jonas.weber@kestrel-pumps.example
+    handles: {slack: U0JONASWB}
+-   key: lena
+    name: Lena Hoffmann
+    email: lena.hoffmann@kestrel-pumps.example
+    handles: {slack: U0LENAHOF}
+
+containers:
+-   id: C0SUPPORT1
+    kind: channel
+    name: support
+    visibility: public
+    members: [ann, ravi, mei, jonas, lena]
+-   id: C0INCP2001
+    kind: channel
+    name: incident-p200
+    visibility: private
+    members: [ann, ravi, mei]
+
+messages:
+# --- #support ------------------------------------------------------------------
+-   id: S1
+    container: C0SUPPORT1
+    author: jonas
+    at: '2026-10-13T08:12:00Z'
+    text: >-
+        Brookmere Waterworks reports their P-200 at the Berlin site stops after
+        about ten minutes of running. Opened SUP-42.
+-   id: S2
+    container: C0SUPPORT1
+    author: ann
+    at: '2026-10-13T08:30:00Z'
+    thread: S1
+    text: >-
+        Thanks. Looks like the pressure sensor fault we saw before Juniper was
+        planned. Assigning SUP-42 to Ravi.
+-   id: S3
+    container: C0SUPPORT1
+    author: ravi
+    at: '2026-10-13T09:05:00Z'
+    thread: S1
+    text: >-
+        Checked the controller logs for SUP-42: it runs firmware 3.1. Juniper
+        is supposed to fix that.
+-   id: S4
+    container: C0SUPPORT1
+    author: ravi
+    at: '2026-10-14T10:00:00Z'
+    thread: S1
+    text: >-
+        Correction: the controller runs firmware 3.0, not 3.1. The Juniper fix
+        still applies.
+-   id: S5
+    container: C0SUPPORT1
+    author: lena
+    at: '2026-10-14T13:20:00Z'
+    text: The Berlin pump is down again, the customer is asking for an ETA.
+-   id: S6
+    container: C0SUPPORT1
+    author: jonas
+    at: '2026-10-14T13:45:00Z'
+    thread: S5
+    text: Same site as SUP-42, I added a note there.
+-   id: S7
+    container: C0SUPPORT1
+    author: mei
+    at: '2026-10-15T09:10:00Z'
+    text: >-
+        Juniper (release 2026.10) goes out Monday. It carries the P-200
+        controller fix and the new flow-rate alarm for the P-350.
+-   id: S8
+    container: C0SUPPORT1
+    author: jonas
+    at: '2026-10-15T11:02:00Z'
+    text: Can someone pick up Ann's ticket from Tuesday? The customer called again.
+-   id: S9
+    container: C0SUPPORT1
+    author: ann
+    at: '2026-10-15T15:30:00Z'
+    text: SUP-47 is a duplicate of SUP-42, closing it.
+    edits:
+    -   at: '2026-10-15T15:34:00Z'
+        text: SUP-47 is a duplicate of SUP-42, closing it and linking the two.
+
+# --- #incident-p200 (private) ---------------------------------------------------
+-   id: I1
+    container: C0INCP2001
+    author: ravi
+    at: '2026-10-14T07:50:00Z'
+    text: >-
+        Opening this channel for the P-200 controller fault. Field reports so
+        far: the Berlin pump, plus one unit in Lyon. Tracking under SUP-42 and
+        SEC-7.
+-   id: I2
+    container: C0INCP2001
+    author: mei
+    at: '2026-10-14T08:05:00Z'
+    thread: I1
+    text: Root cause is the pressure sensor debounce in firmware 3.0. The fix ships in Juniper.
+-   id: I3
+    container: C0INCP2001
+    author: ann
+    at: '2026-10-14T08:40:00Z'
+    thread: I1
+    text: Customer-facing note, do not mention the Lyon unit until SEC-7 is cleared.
+-   id: I4
+    container: C0INCP2001
+    author: ravi
+    at: '2026-10-15T16:10:00Z'
+    text: Hotfix 3.0.2 is running on the Berlin pump, holding since this morning.
+
+tokens:
+-   token: xoxp-emu-ann
+    person: ann
+    scopes: [channels:read, groups:read, channels:history, groups:history, users:read, users:read.email, chat:write]
+-   token: xoxp-emu-ravi
+    person: ravi
+    scopes: [channels:read, groups:read, channels:history, groups:history, users:read, users:read.email, chat:write]
+-   token: xoxp-emu-jonas
+    person: jonas
+    scopes: [channels:read, groups:read, channels:history, groups:history, users:read, users:read.email, chat:write]
+# Reads without the email scope and cannot post.
+-   token: xoxp-emu-lena
+    person: lena
+    scopes: [channels:read, groups:read, channels:history, groups:history, users:read]
+# Public channels only: asking for private ones is missing_scope.
+-   token: xoxp-emu-mei-public
+    person: mei
+    scopes: [channels:read, channels:history, users:read, users:read.email]

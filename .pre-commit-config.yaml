@@ -1,0 +1,49 @@
+repos:
+-   repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+    -   id: check-merge-conflict
+    -   id: check-added-large-files
+        args: [--maxkb=2000]
+    -   id: end-of-file-fixer
+        exclude: (^|/)\.env
+    -   id: trailing-whitespace
+        args: [--markdown-linebreak-ext=md]
+        exclude: (^|/)\.env
+    -   id: pretty-format-json
+        args: [--autofix, --indent, '4', --no-sort-keys]
+
+-   repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.16.10
+    hooks:
+    -   id: ruff-check
+        args: [--fix]
+    -   id: ruff-format
+
+-   repo: local
+    hooks:
+    -   id: ty
+        name: ty check
+        entry: uv run --frozen ty check graflo_sources test
+        language: system
+        types: [python]
+        pass_filenames: false
+
+    # Package docs must not point outside this repository
+    -   id: no-external-doc-paths
+        name: no external doc paths
+        language: pygrep
+        entry: '(?i)docs/(design|reports|ledger|ISSUES|ROADMAP|PLANNING)|benchmarking/|papers/|platform-demos/|\bworkspace\b'
+        files: \.md$
+
+-   repo: https://github.com/macisamuele/language-formatters-pre-commit-hooks
+    rev: v2.16.0
+    hooks:
+    -   id: pretty-format-yaml
+        args: [--autofix, --indent, '4', --preserve-quotes]
+
+-   repo: https://github.com/pappasam/toml-sort
+    rev: v0.25.0
+    hooks:
+    -   id: toml-sort
+        args: [-ia]

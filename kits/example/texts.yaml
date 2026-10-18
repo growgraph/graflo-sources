@@ -1,0 +1,23 @@
+# Text units of the example kit, read by graflo_sources.
+version: "1"
+provider: example
+
+# Landed record ids per resource.
+records:
+  people: {id: [id]}
+  containers: {id: [id]}
+  messages: {id: [container, id]}
+
+units:
+  - name: message
+    resource: messages
+    text: text
+    unit_id: [container, id]
+    written_at: created_at
+    author: author
+    access_zone:
+      - {kind: channel, field: container}
+    thread: [container, thread]
+    format: plain
+    permalink: "{base_url}/generic/v1/messages?container={container}#{id}"
+    metadata: [container, updated_at]

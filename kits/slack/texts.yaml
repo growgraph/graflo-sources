@@ -1,0 +1,49 @@
+# Text units of the Slack kit, read by graflo_sources.
+version: "1"
+provider: slack
+
+# Landed record ids per resource. A message is named by its channel and ts.
+records:
+    users: {id: [id]}
+    channels: {id: [id]}
+    channel_members: {id: [channel, value]}
+    history: {id: [channel, ts]}
+    replies: {id: [channel, ts]}
+
+# An author's person key: the email on their users.list record.
+people:
+    resource: users
+    id: id
+    key: profile.email
+
+# A thread's parent comes back from history and, every time, from replies; it
+# is a unit of history only.
+units:
+-   name: message
+    resource: history
+    text: text
+    unit_id: [channel, ts]
+    written_at: ts
+    written_at_format: epoch
+    author: user
+    access_zone:
+    -   {kind: channel, field: channel}
+    thread: [channel, thread_ts]
+    format: plain
+    permalink: "{base_url}/archives/{channel}/p{ts|digits}"
+    metadata: [channel, thread_ts]
+
+-   name: reply
+    resource: replies
+    text: text
+    unit_id: [channel, ts]
+    written_at: ts
+    written_at_format: epoch
+    author: user
+    access_zone:
+    -   {kind: channel, field: channel}
+    thread: [channel, thread_ts]
+    format: plain
+    permalink: "{base_url}/archives/{channel}/p{ts|digits}?thread_ts={thread_ts}&cid={channel}"
+    metadata: [channel, thread_ts]
+    skip_when_same: [ts, thread_ts]

@@ -1,0 +1,139 @@
+# The example kit's manifest.
+#
+# Structured records (people, containers) become vertices. Messages are not
+# vertices: the lander keeps them in the lake, and each one comes back through
+# the `source_records` push connector as a SourceRecord attributed to its author.
+schema:
+  metadata:
+    name: example
+    version: "0.1.0"
+    description: People, containers and message provenance from the generic façade.
+  core_schema:
+    vertex_config:
+      vertices:
+        - name: Agent
+          description: A person who writes in the source.
+          semantics:
+            iri: http://www.w3.org/ns/prov#Agent
+            exact_match: [http://www.w3.org/ns/prov#Agent]
+          properties:
+            - {name: agent_id, type: STRING}
+            - {name: label, type: STRING}
+            - {name: agent_kind, type: STRING}
+            - {name: email, type: STRING}
+          identity: [agent_id]
+        - name: Container
+          description: A channel; its visibility and members decide who may read it.
+          properties:
+            - {name: container_id, type: STRING}
+            - {name: name, type: STRING}
+            - {name: kind, type: STRING}
+            - {name: visibility, type: STRING}
+          identity: [container_id]
+        - name: SourceRecord
+          description: >-
+            A message: where its text is in the lake and a hash of it, never
+            the text.
+          semantics:
+            iri: http://www.w3.org/ns/prov#Entity
+            exact_match: [http://www.w3.org/ns/prov#Entity]
+          properties:
+            - {name: source_record_id, type: STRING}
+            - {name: source_uri, type: STRING}
+            - {name: media_type, type: STRING}
+            - {name: content_hash, type: STRING}
+            - {name: retrieved_at, type: DATETIME}
+            - {name: lake_key, type: STRING}
+            - {name: lake_pointer, type: STRING}
+            - {name: thread_id, type: STRING}
+            - {name: zone_key, type: STRING}
+          identity: [source_record_id]
+    edge_config:
+      edges:
+        - source: SourceRecord
+          target: Agent
+          relation: wasAttributedTo
+          semantics:
+            iri: http://www.w3.org/ns/prov#wasAttributedTo
+            exact_match: [http://www.w3.org/ns/prov#wasAttributedTo]
+          properties:
+            - {name: role, type: STRING}
+  db_profile: {}
+
+ingestion_model:
+  resources:
+    - name: people
+      pipeline:
+        - vertex: Agent
+          from: {agent_id: id, label: name, email: email}
+
+    - name: containers
+      pipeline:
+        - vertex: Container
+          from: {container_id: id, name: name, kind: kind, visibility: visibility}
+
+    - name: messages
+      pipeline:
+        - vertex: Agent
+          from: {agent_id: author}
+
+    - name: source_records
+      pipeline:
+        - vertex: SourceRecord
+        - vertex: Agent
+          from: {agent_id: author_id}
+        - edge:
+            from: SourceRecord
+            to: Agent
+            relation: wasAttributedTo
+
+bindings:
+  connectors:
+    - name: example_people
+      resource_name: people
+      path: /generic/v1/people
+      retries: 3
+      pagination:
+        request:
+          strategy: offset
+          offset_param: offset
+          limit_param: limit
+          page_size: 50
+        response:
+          records_path: items
+          total_count_path: total
+          offset_path: offset
+
+    - name: example_containers
+      resource_name: containers
+      path: /generic/v1/containers
+      retries: 3
+      params: {limit: 50}
+      pagination: &cursor_paging
+        request:
+          strategy: cursor
+          cursor_param: cursor
+        response:
+          records_path: items
+          cursor_path: next_cursor
+
+    - name: example_messages
+      resource_name: messages
+      path: /generic/v1/messages
+      retries: 3
+      params: {limit: 50}
+      pagination: *cursor_paging
+      watermark:
+        field: updated_at
+        param: since
+
+    - name: source_records
+      kind: push
+
+  resource_connector:
+    - {resource: source_records, connector: source_records}
+
+  connector_connection:
+    - {connector: example_people, conn_proxy: example_source}
+    - {connector: example_containers, conn_proxy: example_source}
+    - {connector: example_messages, conn_proxy: example_source}

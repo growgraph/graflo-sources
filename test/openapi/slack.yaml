@@ -1,0 +1,187 @@
+# The Slack façade's wire contract: an OpenAPI 3.1 excerpt, written by hand
+# from the Slack Web API method documentation (each operation links its page;
+# read 2026-10). Only the methods, arguments and fields the façade serves.
+# The archives and signin pages are the emulator's, not Web API methods.
+openapi: 3.1.0
+info:
+    title: Slack façade
+    version: '1'
+paths:
+    /slack/api/conversations.list:
+        get:
+            externalDocs: {url: 'https://api.slack.com/methods/conversations.list'}
+            responses:
+                '200':
+                    content:
+                        application/json:
+                            schema: {$ref: '#/components/schemas/ChannelPage'}
+    /slack/api/conversations.history:
+        get:
+            externalDocs: {url: 'https://api.slack.com/methods/conversations.history'}
+            responses:
+                '200':
+                    content:
+                        application/json:
+                            schema: {$ref: '#/components/schemas/MessagePage'}
+    /slack/api/conversations.replies:
+        get:
+            externalDocs: {url: 'https://api.slack.com/methods/conversations.replies'}
+            responses:
+                '200':
+                    content:
+                        application/json:
+                            schema: {$ref: '#/components/schemas/MessagePage'}
+    /slack/api/conversations.members:
+        get:
+            externalDocs: {url: 'https://api.slack.com/methods/conversations.members'}
+            responses:
+                '200':
+                    content:
+                        application/json:
+                            schema: {$ref: '#/components/schemas/MemberPage'}
+    /slack/api/users.list:
+        get:
+            externalDocs: {url: 'https://api.slack.com/methods/users.list'}
+            responses:
+                '200':
+                    content:
+                        application/json:
+                            schema: {$ref: '#/components/schemas/UserPage'}
+    /slack/api/chat.postMessage:
+        post:
+            externalDocs: {url: 'https://api.slack.com/methods/chat.postMessage'}
+            responses:
+                '200':
+                    content:
+                        application/json:
+                            schema: {$ref: '#/components/schemas/Posted'}
+    /slack/archives/{channel}/{message}:
+        get:
+            responses:
+                '200':
+                    content:
+                        text/html: {}
+    /slack/signin:
+        get:
+            responses:
+                '200':
+                    content:
+                        text/html: {}
+components:
+    schemas:
+        Error:
+            type: object
+            required: [ok, error]
+            additionalProperties: false
+            properties:
+                ok: {type: boolean, enum: [false]}
+                error: {type: string}
+                needed: {type: string}
+        ResponseMetadata:
+            type: object
+            required: [next_cursor]
+            additionalProperties: false
+            properties:
+                next_cursor: {type: string}
+        Channel:
+            type: object
+            required: [id, name, is_channel, is_group, is_im, is_mpim, is_private, is_archived, is_member, created, num_members]
+            additionalProperties: false
+            properties:
+                id: {type: string}
+                name: {type: string}
+                is_channel: {type: boolean}
+                is_group: {type: boolean}
+                is_im: {type: boolean}
+                is_mpim: {type: boolean}
+                is_private: {type: boolean}
+                is_archived: {type: boolean}
+                is_member: {type: boolean}
+                created: {type: integer}
+                num_members: {type: integer}
+        Message:
+            type: object
+            required: [type, user, text, ts]
+            additionalProperties: false
+            properties:
+                type: {type: string, enum: [message]}
+                user: {type: string}
+                text: {type: string}
+                ts: {type: string}
+                thread_ts: {type: string}
+                parent_user_id: {type: string}
+                reply_count: {type: integer}
+                reply_users_count: {type: integer}
+                reply_users: {type: array, items: {type: string}}
+                latest_reply: {type: string}
+                edited:
+                    type: object
+                    required: [user, ts]
+                    additionalProperties: false
+                    properties:
+                        user: {type: string}
+                        ts: {type: string}
+        Profile:
+            type: object
+            required: [real_name, display_name]
+            additionalProperties: false
+            properties:
+                real_name: {type: string}
+                display_name: {type: string}
+                email: {type: string}
+        User:
+            type: object
+            required: [id, team_id, name, real_name, deleted, is_bot, is_restricted, is_ultra_restricted, profile]
+            additionalProperties: false
+            properties:
+                id: {type: string}
+                team_id: {type: string}
+                name: {type: string}
+                real_name: {type: string}
+                deleted: {type: boolean}
+                is_bot: {type: boolean}
+                is_restricted: {type: boolean}
+                is_ultra_restricted: {type: boolean}
+                profile: {$ref: '#/components/schemas/Profile'}
+        ChannelPage:
+            type: object
+            required: [ok, channels, response_metadata]
+            additionalProperties: false
+            properties:
+                ok: {type: boolean, enum: [true]}
+                channels: {type: array, items: {$ref: '#/components/schemas/Channel'}}
+                response_metadata: {$ref: '#/components/schemas/ResponseMetadata'}
+        MessagePage:
+            type: object
+            required: [ok, messages, has_more, response_metadata]
+            additionalProperties: false
+            properties:
+                ok: {type: boolean, enum: [true]}
+                messages: {type: array, items: {$ref: '#/components/schemas/Message'}}
+                has_more: {type: boolean}
+                response_metadata: {$ref: '#/components/schemas/ResponseMetadata'}
+        MemberPage:
+            type: object
+            required: [ok, members, response_metadata]
+            additionalProperties: false
+            properties:
+                ok: {type: boolean, enum: [true]}
+                members: {type: array, items: {type: string}}
+                response_metadata: {$ref: '#/components/schemas/ResponseMetadata'}
+        UserPage:
+            type: object
+            required: [ok, members, response_metadata]
+            additionalProperties: false
+            properties:
+                ok: {type: boolean, enum: [true]}
+                members: {type: array, items: {$ref: '#/components/schemas/User'}}
+                response_metadata: {$ref: '#/components/schemas/ResponseMetadata'}
+        Posted:
+            type: object
+            required: [ok, channel, ts, message]
+            additionalProperties: false
+            properties:
+                ok: {type: boolean, enum: [true]}
+                channel: {type: string}
+                ts: {type: string}
+                message: {$ref: '#/components/schemas/Message'}

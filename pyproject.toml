@@ -1,0 +1,76 @@
+[build-system]
+build-backend = "hatchling.build"
+requires = ["hatchling"]
+
+[dependency-groups]
+dev = [
+  "httpx>=0.28.0,<1",
+  "pre-commit>=4.6.2",
+  "pytest>=9.0.2",
+  "ty>=0.0.86"
+]
+
+[project]
+authors = [{ email = "alexander@growgraph.dev", name = "Alexander Belikov" }]
+classifiers = [
+  "Development Status :: 2 - Pre-Alpha",
+  "Intended Audience :: Developers",
+  "License :: OSI Approved :: Apache Software License",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13"
+]
+dependencies = [
+  "click>=8.2.0,<9",
+  "graflo>=1.18.3,<2",
+  "pydantic>=2.12.5",
+  "pyyaml>=6.0"
+]
+description = "Provider kits for GraFlo: land SaaS records, emit source records and episodes, emulate the APIs"
+keywords = ["api", "graflo", "ingestion", "property-graph", "saas"]
+license = "Apache-2.0"
+name = "graflo-sources"
+readme = "README.md"
+requires-python = ">=3.11"
+version = "0.1.0"
+
+[project.optional-dependencies]
+# `graflo-sources-emulator` and the pytest fixtures.
+emulator = [
+  "cryptography>=42.0.0",
+  "fastapi>=0.134.0,<1",
+  "uvicorn>=0.30.0,<1"
+]
+
+[project.scripts]
+graflo-sources = "graflo_sources.cli:main"
+graflo-sources-emulator = "graflo_sources.emulator.cli:main"
+
+[project.urls]
+Issues = "https://github.com/growgraph/graflo-sources/issues"
+Repository = "https://github.com/growgraph/graflo-sources"
+
+[tool.hatch.build.targets.sdist]
+include = ["graflo_sources", "kits", "README.md", "CHANGELOG.md", "LICENSE"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["graflo_sources"]
+
+[tool.hatch.build.targets.wheel.force-include]
+kits = "graflo_sources/kits"
+
+[tool.pytest.ini_options]
+testpaths = ["test"]
+
+[tool.uv.sources]
+graflo = { editable = true, path = "../graflo" }
+
+[tool.ruff.lint.flake8-bugbear]
+# FastAPI declares dependencies and parameters as argument defaults.
+extend-immutable-calls = [
+  "fastapi.Depends",
+  "fastapi.Header",
+  "fastapi.Query",
+  "graflo_sources.emulator.facades.base.guarded"
+]

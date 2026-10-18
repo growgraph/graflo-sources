@@ -1,0 +1,31 @@
+# The Slack kit: channels, people and messages from the Slack Web API.
+pack_format: "1.0"
+
+id: slack
+title: Slack kit
+version: "0.1.0"
+description: >-
+    Public and private channels, their members, people and messages. Each person
+    is an Agent keyed by email; each message lands in the lake and becomes one
+    SourceRecord, never a vertex. Channel membership compiles into an
+    authorization snapshot.
+tags: [kit, slack, messages]
+
+manifests:
+-   key: slack
+    path: manifests/slack.manifest.yaml
+    version: "0.1.0"
+    label: Slack
+
+sources:
+-   key: emulator
+    kind: http
+    compose_file: sources/emulator/docker-compose.yaml
+    ready: {http: "http://localhost:8790/_emu/health"}
+
+connections: connections/presets.yaml
+
+project:
+    name: slack
+    description: Slack channels and messages
+    include: [slack]

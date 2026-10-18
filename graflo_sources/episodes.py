@@ -1,0 +1,128 @@
+"""Episodes: SourceRecord records plus lake reads, in SchemaCast's episode shape.
+
+An episode is ``text, source_id, reference_time, metadata, context``; context
+holds up to ``context_window`` earlier units of the same thread, oldest first,
+drawn from the same access zone only.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Iterable
+from typing import Any
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from .lake import Lake
+from .paths import resolve_pointer
+from .records import JsonScalar, SourceRecordRecord, text_hash
+
+
+class IntegrityError(RuntimeError):
+    """The text in the lake does not match its record's content hash."""
+
+
+class ContextItem(BaseModel):
+    """An earlier text in the same thread."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    source_id: str
+    text: str
+
+
+class Episode(BaseModel):
+    """One text to cast, with where it came from."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    text: str = Field(min_length=1)
+    source_id: str = Field(min_length=1)
+    reference_time: str | None = None
+    metadata: dict[str, JsonScalar] = Field(default_factory=dict)
+    context: list[ContextItem] = Field(default_factory=list)
+
+
+def read_text(lake: Lake, record: SourceRecordRecord) -> str:
+    """The unit's text, read from the lake and checked against its hash.
+
+    Raises:
+        IntegrityError: The text is missing or its hash differs.
+    """
+    landed: Any = json.loads(lake.get(record.lake_key))
+    try:
+        text = resolve_pointer(landed, record.lake_pointer)
+    except KeyError as exc:
+        raise IntegrityError(f"{record.source_record_id}: {exc.args[0]}") from None
+    if not isinstance(text, str) or text_hash(text) != record.content_hash:
+        raise IntegrityError(
+            f"{record.source_record_id}: lake text does not match content_hash"
+        )
+    return text
+
+
+def _metadata(record: SourceRecordRecord) -> dict[str, JsonScalar]:
+    return {
+        **record.metadata,
+        "author_id": record.author_id,
+        "author_key": record.author_key,
+        "thread_id": record.thread_id,
+        "zone_key": record.zone_key,
+        "source_uri": record.source_uri,
+        "unit": record.unit,
+    }
+
+
+def build_episodes(
+    records: Iterable[SourceRecordRecord],
+    lake: Lake,
+    *,
+    context_window: int = 0,
+) -> list[Episode]:
+    """One episode per record, ordered by thread and time.
+
+    Args:
+        records: SourceRecord records; when a unit appears in several versions,
+            the one retrieved last is used.
+        lake: The lake the records point into.
+        context_window: How many earlier units of the thread to attach.
+
+    Raises:
+        ValueError: *context_window* is negative.
+        IntegrityError: A text does not match its content hash.
+    """
+    if context_window < 0:
+        raise ValueError("context_window must be zero or more")
+    latest: dict[str, SourceRecordRecord] = {}
+    for record in records:
+        held = latest.get(record.source_record_id)
+        if held is None or record.retrieved_at >= held.retrieved_at:
+            latest[record.source_record_id] = record
+
+    threads: dict[str, list[SourceRecordRecord]] = {}
+    for record in latest.values():
+        threads.setdefault(record.thread_id, []).append(record)
+
+    episodes: list[Episode] = []
+    for thread_id in sorted(threads):
+        units = sorted(
+            threads[thread_id], key=lambda r: (r.written_at, r.source_record_id)
+        )
+        texts = [read_text(lake, unit) for unit in units]
+        for index, unit in enumerate(units):
+            earlier = [
+                ContextItem(source_id=units[j].source_record_id, text=texts[j])
+                for j in range(index)
+                if units[j].zone_key is not None and units[j].zone_key == unit.zone_key
+            ]
+            context = earlier[-context_window:] if context_window else []
+            episodes.append(
+                Episode(
+                    text=texts[index],
+                    source_id=unit.source_record_id,
+                    reference_time=unit.written_at,
+                    metadata=_metadata(unit),
+                    context=context,
+                )
+            )
+    return episodes
