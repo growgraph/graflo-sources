@@ -36,7 +36,7 @@ from graflo_sources.lander import (
     land,
     landed_document,
 )
-from graflo_sources.records import build_source_records
+from graflo_sources.records import build_source_records, record_containers
 
 from .conftest import KITS, SLACK_INSTALLATION
 
@@ -599,3 +599,23 @@ def test_native_access_types_are_cast_once_per_identity_and_never_as_stubs(
         ids = [d[identity] for d in cast[kind]]
         assert len(ids) == len(set(ids)), kind
         assert all(set(d) - {identity} for d in cast[kind]), kind
+
+
+def test_each_message_and_reply_record_has_its_conversation_as_container(
+    slack_kit: Kit, live_emulator: LiveEmulator
+) -> None:
+    assert slack_kit.content_resources == {"history", "replies"}
+    lake = MemoryLake()
+    landed = _land(slack_kit, live_emulator, lake, "xoxp-emu-ann")
+
+    containers = record_containers(slack_kit, landed.records, lake)
+
+    content = [r for r in landed.records if r.resource in {"history", "replies"}]
+    assert content
+    # system messages and a thread's parent among its replies are no text
+    # unit, yet still have their conversation
+    assert containers == {
+        (r.resource, r.record_id): {"channel_id": r.record_id.split(":")[0]}
+        for r in content
+    }
+    assert {c["channel_id"] for c in containers.values() if c} == ANNS - {GENERAL}

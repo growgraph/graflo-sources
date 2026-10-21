@@ -17,6 +17,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **SourceRecord records** (`graflo_sources.records.build_source_records`): one per text unit, with
   lake address and JSON pointer, content hash, author and role, thread and native `container`
   (provider ids, `""` for no restriction); a unit without its container is skipped, never emitted.
+- **Record containers** (`graflo_sources.records.record_containers`): the native container of each
+  landed record of a content resource (`Kit.content_resources`), keyed by `(resource, record id)`;
+  `None` where it does not resolve.
 - **Episodes** (`graflo_sources.episodes.build_episodes`): text read from the lake and checked
   against its hash, with the thread's earlier units of the same container as context.
 - **CLI** `graflo-sources check | land | records | episodes`.

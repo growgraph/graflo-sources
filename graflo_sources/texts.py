@@ -270,6 +270,14 @@ class TextsConfig(_Model):
         """How records of *resource* are named."""
         return self.records.get(resource, RecordSpec())
 
+    @property
+    def content_resources(self) -> frozenset[str]:
+        """Resources with a whole-record text unit (``path`` unset): each of
+        their landed records is content, in the native container of its unit.
+        The kit's other resources describe access: accounts, memberships,
+        roles, grants."""
+        return frozenset(unit.resource for unit in self.units if unit.path is None)
+
 
 def load_texts(path: str | Path) -> TextsConfig:
     """Read and validate a ``texts.yaml`` file."""

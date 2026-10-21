@@ -92,6 +92,11 @@ class Kit(BaseModel):
         """The provider prefix of its unit ids."""
         return self.texts.provider
 
+    @property
+    def content_resources(self) -> frozenset[str]:
+        """See :attr:`TextsConfig.content_resources`."""
+        return self.texts.content_resources
+
     def manifest(self, key: str | None = None) -> GraphManifest:
         """The initialized manifest *key*; the first listed one by default.
 

@@ -22,7 +22,7 @@ from graflo_sources.episodes import build_episodes
 from graflo_sources.kit import Kit, check_kit, load_kit
 from graflo_sources.lake import MemoryLake
 from graflo_sources.lander import ApiConnection, LandResult, land, landed_document
-from graflo_sources.records import build_source_records
+from graflo_sources.records import build_source_records, record_containers
 
 from .conftest import KITS
 
@@ -783,3 +783,60 @@ def test_a_moved_or_re_levelled_issue_re_lands_with_its_new_container(
         assert records["jira:10047#_top"].container["project_id"] == SEC
         assert records["jira:10042#site"].container["security_level_id"] == STAFF
         assert records["jira:10042:10301"].container["security_level_id"] == STAFF
+
+
+def test_each_issue_and_comment_record_has_its_units_container(
+    jira_kit: Kit, live_emulator: LiveEmulator
+) -> None:
+    assert jira_kit.content_resources == {"issues", "comments"}
+    lake = MemoryLake()
+    landed = _land(jira_kit, live_emulator, lake, "jira-emu-ann")
+    containers = record_containers(jira_kit, landed.records, lake)
+
+    assert set(containers) == {
+        (r.resource, r.record_id)
+        for r in landed.records
+        if r.resource in {"issues", "comments"}
+    }
+    assert containers[("issues", SUP42)] == {"project_id": SUP, **OPEN, **PUBLIC}
+    # a sub-task is at its parent's level
+    assert containers[("issues", SUP49)] == {
+        "project_id": SUP,
+        "security_level_id": STAFF,
+        **PUBLIC,
+    }
+    # a comment reads its project and level through its issue, its role by id
+    assert containers[("comments", f"{SUP48}:10307")] == {
+        "project_id": SUP,
+        "security_level_id": STAFF,
+        **PUBLIC,
+    }
+    assert containers[("comments", f"{SUP42}:10306")] == {
+        "project_id": SUP,
+        **OPEN,
+        "visibility_type": "role",
+        "visibility_id": "10002",
+    }
+    # each agrees with the SourceRecords built from the same record
+    built = build_source_records(landed.records, jira_kit.texts, lake).records
+    for record in built:
+        issue, _, rest = record.source_record_id.removeprefix("jira:").partition(":")
+        ref = (
+            ("comments", f"{issue}:{rest}") if rest else ("issues", issue.split("#")[0])
+        )
+        assert containers[ref] == record.container, record.source_record_id
+
+
+def test_a_comment_whose_issue_was_not_landed_has_no_container(
+    jira_kit: Kit, live_emulator: LiveEmulator
+) -> None:
+    lake = MemoryLake()
+    landed = _land(
+        jira_kit, live_emulator, lake, "jira-emu-ann", resources=["comments"]
+    )
+    comments = [r for r in landed.records if r.resource == "comments"]
+    assert comments
+
+    containers = record_containers(jira_kit, comments, lake)
+
+    assert containers == {("comments", r.record_id): None for r in comments}

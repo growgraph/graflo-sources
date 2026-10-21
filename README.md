@@ -36,7 +36,8 @@ uv sync --group dev --extra emulator
    `container` is the unit's native access container, name -> the provider's immutable id (a Slack
    conversation; a Jira project, security level and comment visibility), `""` where the provider
    states no restriction. A unit whose required id does not resolve is skipped and reported, never
-   emitted.
+   emitted. `record_containers()` gives each landed record of a content resource (one with a
+   whole-record unit, `Kit.content_resources`) its unit's container, or `None`.
 3. **Episodes.** `build_episodes()` reads each text from the lake, checks it against
    `content_hash`, and attaches up to `context_window` earlier units of the same thread and the same
    container. Episodes have SchemaCast's shape: `text, source_id, reference_time, metadata,

@@ -10,6 +10,9 @@ rendered or sectioned unit, as its own object beside the record (pointer ``""``)
 
 where ``<section>`` is ``0`` for a whole text and the section's anchor for
 unit ``<unit id>#<anchor>`` (see :func:`graflo_sources.render.sections`).
+
+:func:`record_containers` gives each landed record of a content resource its
+unit's native container, for stamping what the record itself is cast to.
 """
 
 from __future__ import annotations
@@ -23,6 +26,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from .kit import Kit
 from .lake import Lake
 from .lander import HASH_CHARS, LandedRecord, key_part
 from .paths import get_path, lookup, path_pointer, pointer, render_template
@@ -499,3 +503,69 @@ def build_source_records(
                         latest[one.source_record_id] = one
     result.records = list(latest.values())
     return result
+
+
+#: A landed record by resource and record id, as the lander names it.
+RecordRef = tuple[str, str]
+
+
+def record_containers(
+    kit: Kit, landed: Iterable[LandedRecord], lake: Lake
+) -> dict[RecordRef, dict[str, str] | None]:
+    """The native container of each landed record of a content resource.
+
+    A content resource has a whole-record text unit
+    (:attr:`~graflo_sources.texts.TextsConfig.content_resources`). The
+    container resolves on the record as its unit's does in
+    :func:`build_source_records`, joins included, whether or not the record
+    holds a text. A record landed in several versions gets the container of
+    the one read last. Records of other resources are left out.
+
+    Args:
+        kit: The kit the records were landed with.
+        landed: Landed records, as the lander returns or an index lists them;
+            the records a join reads must be among them.
+        lake: The lake the records were landed in.
+
+    Returns:
+        ``(resource, record id)`` -> container, name -> native id; ``None``
+        where it does not resolve: a required id is missing, a join that
+        applies finds no record among *landed*, or the resource's units
+        resolve to different containers.
+    """
+    landed = list(landed)
+    texts = kit.texts
+    specs: dict[str, list[TextUnitSpec]] = {}
+    for spec in texts.units:
+        if spec.path is None:
+            specs.setdefault(spec.resource, []).append(spec)
+    latest: dict[RecordRef, LandedRecord] = {}
+    for item in landed:
+        if item.resource not in specs:
+            continue
+        ref = (item.resource, item.record_id)
+        held = latest.get(ref)
+        if held is None or item.retrieved_at >= held.retrieved_at:
+            latest[ref] = item
+    if not latest:
+        return {}
+    joined = _join_index(landed, texts, lake)
+    return {
+        ref: _record_container(
+            specs[item.resource], json.loads(lake.get(item.lake_key)), joined
+        )
+        for ref, item in latest.items()
+    }
+
+
+def _record_container(
+    specs: list[TextUnitSpec], record: dict[str, Any], joined: Joined
+) -> dict[str, str] | None:
+    """The container every whole-record unit in *specs* gives *record*, or ``None``."""
+    found: list[dict[str, str]] = []
+    for spec in specs:
+        try:
+            found.append(_container(spec, _joined(spec, record, record, joined)))
+        except _Skip:
+            return None
+    return found[0] if all(c == found[0] for c in found) else None

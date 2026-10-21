@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import hashlib
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -12,6 +13,7 @@ from pydantic import ValidationError
 
 from graflo_sources import records
 from graflo_sources.episodes import IntegrityError, build_episodes, read_text
+from graflo_sources.kit import Kit, ManifestEntry, PackInfo
 from graflo_sources.lake import MemoryLake
 from graflo_sources.lander import LandedRecord, canonical_bytes, lake_key
 from graflo_sources.paths import render_template, resolve_pointer
@@ -546,3 +548,72 @@ def test_the_latest_version_of_a_unit_wins_with_its_container() -> None:
         (record,) = build_source_records(order, JOINED, lake).records
         assert record.container["project_id"] == "Q"
         assert record.retrieved_at == later
+
+
+def _kit(texts: TextsConfig) -> Kit:
+    pack = PackInfo(
+        pack_format="1.0",
+        id="tracker",
+        version="0.1.0",
+        manifests=[ManifestEntry(key="tracker", path="tracker.yaml")],
+    )
+    return Kit(root=Path("."), pack=pack, manifests={}, texts=texts)
+
+
+def test_record_containers_resolve_whole_record_units_and_fail_closed() -> None:
+    lake = MemoryLake()
+    base = {"body": "Open.", "updated": "t", "reporter": "a"}
+    later = AT.replace(hour=10)
+    landed = [
+        _row(
+            lake, "issues", "1", {**base, "id": "1", "project": "P", "security": None}
+        ),
+        # moved: the version read last gives the container
+        _row(
+            lake, "issues", "1", {**base, "id": "1", "project": "Q", "security": None}
+        ).model_copy(update={"retrieved_at": later, "run_at": later}),
+        # no text, still content
+        _row(lake, "issues", "2", {"id": "2", "project": "P", "security": None}),
+        # a required id that does not resolve
+        _row(lake, "issues", "3", {**base, "id": "3", "security": None}),
+        # a comment whose issue is not among the landed records
+        _row(lake, "comments", "9:1", {"issue": "9", "id": "1", "body": "Hi."}),
+        _row(lake, "roles", "r1", {"id": "r1", "name": "Staff"}),
+    ]
+    kit = _kit(JOINED)
+    assert kit.content_resources == {"issues", "comments"}
+
+    containers = records.record_containers(kit, landed, lake)
+
+    assert containers == {
+        ("issues", "1"): {"project_id": "Q", "security_level_id": ""},
+        ("issues", "2"): {"project_id": "P", "security_level_id": ""},
+        ("issues", "3"): None,
+        ("comments", "9:1"): None,
+    }
+
+
+def test_units_of_one_resource_that_disagree_on_its_container_give_none() -> None:
+    lake = MemoryLake()
+    unit = JOINED.units[0].model_dump()
+    texts = TextsConfig.model_validate(
+        {
+            "provider": "tracker",
+            "units": [
+                unit,
+                {**unit, "name": "title", "container": {"project_id": "other"}},
+            ],
+        }
+    )
+    issue = {"id": "1", "body": "x", "updated": "t", "reporter": "a", "project": "P"}
+    landed = [_row(lake, "issues", "1", {**issue, "security": None, "other": "Q"})]
+    assert records.record_containers(_kit(texts), landed, lake) == {
+        ("issues", "1"): None
+    }
+    same = [_row(lake, "issues", "1", {**issue, "security": None, "other": "P"})]
+    texts_same = TextsConfig.model_validate(
+        {"provider": "tracker", "units": [unit, {**unit, "name": "title"}]}
+    )
+    assert records.record_containers(_kit(texts_same), same, lake) == {
+        ("issues", "1"): {"project_id": "P", "security_level_id": ""}
+    }
