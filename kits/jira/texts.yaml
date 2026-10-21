@@ -1,0 +1,75 @@
+# Text units of the Jira kit, read by graflo_sources.
+version: "1"
+provider: jira
+
+# Landed record ids per resource, by immutable id: an issue keeps its id when
+# it moves to another project and its key changes. A comment row carries its
+# issue's id as `issue`.
+records:
+    users: {id: [accountId]}
+    projects: {id: [id]}
+    issues: {id: [id]}
+    comments: {id: [issue, id]}
+    groups: {id: [groupId]}
+    group_members: {id: [group, accountId]}
+    application_roles: {id: [key]}
+    project_roles: {id: [id]}
+    roles: {id: [project, id]}
+    role_actors: {id: [project_id, role, id]}
+    permission_schemes: {id: [id]}
+    permission_grants: {id: [project, id]}
+    security_schemes: {id: [id]}
+    security_levels: {id: [id]}
+    level_members: {id: [id]}
+    security_projects: {id: [issueSecuritySchemeId, projectId]}
+    project_levels: {id: [project, id]}
+
+# An author's person key: the email on their account, where its visibility allows.
+people:
+    resource: users
+    id: accountId
+    key: emailAddress
+
+# The description, as rendered HTML, is cut into one unit per section, named by
+# its heading; each comment is one unit. Both are in the issue's thread. Each
+# unit's container is the issue's project and its security level (a sub-task's
+# is its parent's, as Jira returns it), and for a comment its visibility: a
+# group by its id, a role by its id, found by name among the project roles.
+# "" is no level, no visibility; a description has no visibility, so it shares
+# its container with the issue's unrestricted comments.
+units:
+-   name: description
+    resource: issues
+    text: renderedFields.description
+    unit_id: [id]
+    written_at: fields.created
+    author: fields.reporter.accountId
+    container:
+        project_id: fields.project.id
+        security_level_id: {path: fields.security.id, none_without: fields.security}
+        visibility_type: {path: visibility.type, none_without: visibility, none_when: unset}
+        visibility_id: {path: visibility.identifier, none_without: visibility, none_when: unset}
+    thread: [id]
+    format: html
+    split: headings
+    permalink: "{base_url}/browse/{key}"
+    metadata: [key]
+
+-   name: comment
+    resource: comments
+    text: renderedBody
+    unit_id: [issue, id]
+    written_at: created
+    author: author.accountId
+    join:
+    -   {resource: issues, by: issue}
+    -   {name: role, resource: project_roles, by: visibility.value, match: name, when: {visibility.type: role}}
+    container:
+        project_id: fields.project.id
+        security_level_id: {path: fields.security.id, none_without: fields.security}
+        visibility_type: {path: visibility.type, none_without: visibility, none_when: unset}
+        visibility_id: {path: [role.id, visibility.identifier], none_without: visibility, none_when: unset}
+    thread: [issue]
+    format: html
+    permalink: "{base_url}/browse/{key}?focusedCommentId={id}"
+    metadata: [key]

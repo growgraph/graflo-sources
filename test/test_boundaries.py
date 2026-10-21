@@ -32,3 +32,16 @@ def test_no_module_imports_schemacast_or_the_server() -> None:
         text = path.read_text()
         for name in ("schemacast", "graflo_server"):
             assert f"import {name}" not in text and f"from {name}" not in text, path
+
+
+def test_access_stays_native_no_zone_concept_in_the_package_or_kits() -> None:
+    roots = [PACKAGE, PACKAGE.parent / "kits"]
+    for root in roots:
+        for path in root.rglob("*"):
+            if path.suffix not in {".py", ".yaml"}:
+                continue
+            for number, line in enumerate(path.read_text().splitlines(), 1):
+                lowered = line.lower().replace("astimezone", "").replace("timezone", "")
+                lowered = lowered.replace("time zone", "").replace("without a zone", "")
+                lowered = lowered.replace("carry a zone", "")
+                assert "zone" not in lowered, f"{path}:{number}: {line.strip()}"

@@ -1,0 +1,18 @@
+# Credential-free: the OAuth 2.0 (3LO) access token arrives at runtime as JIRA_SOURCE_TOKEN.
+version: "1.0"
+
+sources:
+-   proxy: jira_source
+    label: Jira Cloud REST API
+    kind: api
+    env_prefix: JIRA_SOURCE_
+    describe: >-
+        The site's API root for an OAuth token: https://api.atlassian.com/ex/jira/<cloud id>,
+        or the emulator's /jira. Scopes: read:jira-work, read:jira-user. Groups,
+        products, roles, permission and issue security schemes need Administer
+        Jira, and every restricted issue and comment a member of its level, group
+        or role. Set the account's profile time zone to UTC: JQL reads dates in it,
+        and the watermark renders UTC.
+    defaults:
+        base_url: http://localhost:8790/jira
+        auth_type: bearer

@@ -2,7 +2,8 @@
 
 An episode is ``text, source_id, reference_time, metadata, context``; context
 holds up to ``context_window`` earlier units of the same thread, oldest first,
-drawn from the same access zone only.
+drawn from the same native container only. The container is in the metadata as
+``container.<name>`` keys, so every metadata value stays a scalar.
 """
 
 from __future__ import annotations
@@ -46,14 +47,26 @@ class Episode(BaseModel):
 def read_text(lake: Lake, record: SourceRecordRecord) -> str:
     """The unit's text, read from the lake and checked against its hash.
 
+    An empty ``lake_pointer`` names a whole object holding the text (a rendered
+    unit); any other points into a landed JSON record.
+
     Raises:
         IntegrityError: The text is missing or its hash differs.
     """
-    landed: Any = json.loads(lake.get(record.lake_key))
-    try:
-        text = resolve_pointer(landed, record.lake_pointer)
-    except KeyError as exc:
-        raise IntegrityError(f"{record.source_record_id}: {exc.args[0]}") from None
+    data = lake.get(record.lake_key)
+    text: Any
+    if record.lake_pointer == "":
+        try:
+            text = data.decode("utf-8")
+        except UnicodeDecodeError:
+            raise IntegrityError(
+                f"{record.source_record_id}: lake object is not UTF-8 text"
+            ) from None
+    else:
+        try:
+            text = resolve_pointer(json.loads(data), record.lake_pointer)
+        except KeyError as exc:
+            raise IntegrityError(f"{record.source_record_id}: {exc.args[0]}") from None
     if not isinstance(text, str) or text_hash(text) != record.content_hash:
         raise IntegrityError(
             f"{record.source_record_id}: lake text does not match content_hash"
@@ -67,7 +80,7 @@ def _metadata(record: SourceRecordRecord) -> dict[str, JsonScalar]:
         "author_id": record.author_id,
         "author_key": record.author_key,
         "thread_id": record.thread_id,
-        "zone_key": record.zone_key,
+        **{f"container.{name}": value for name, value in record.container.items()},
         "source_uri": record.source_uri,
         "unit": record.unit,
     }
@@ -106,14 +119,15 @@ def build_episodes(
     episodes: list[Episode] = []
     for thread_id in sorted(threads):
         units = sorted(
-            threads[thread_id], key=lambda r: (r.written_at, r.source_record_id)
+            threads[thread_id],
+            key=lambda r: (r.written_at, r.section_index, r.source_record_id),
         )
         texts = [read_text(lake, unit) for unit in units]
         for index, unit in enumerate(units):
             earlier = [
                 ContextItem(source_id=units[j].source_record_id, text=texts[j])
                 for j in range(index)
-                if units[j].zone_key is not None and units[j].zone_key == unit.zone_key
+                if units[j].container == unit.container
             ]
             context = earlier[-context_window:] if context_window else []
             episodes.append(

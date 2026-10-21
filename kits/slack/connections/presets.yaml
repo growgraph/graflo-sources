@@ -8,8 +8,10 @@ sources:
     env_prefix: SLACK_SOURCE_
     describe: >-
         The Web API root: https://slack.com/api, or the emulator's /slack/api.
-        Scopes: channels:read, groups:read, channels:history, groups:history,
-        users:read, users:read.email.
+        Scopes: channels:read, groups:read, mpim:read, im:read, channels:history,
+        groups:history, mpim:history, im:history, users:read, users:read.email,
+        usergroups:read. The kit lands what the token's user may read: a
+        conversation they are not in, such as another user's DM, is not landed.
     defaults:
         base_url: http://localhost:8790/slack/api
         auth_type: bearer

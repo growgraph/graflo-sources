@@ -14,7 +14,7 @@ from graflo_sources.episodes import IntegrityError, build_episodes
 from graflo_sources.kit import Kit
 from graflo_sources.lake import MemoryLake
 from graflo_sources.lander import ApiConnection, LandResult, land
-from graflo_sources.records import base_zone_key, build_source_records
+from graflo_sources.records import build_source_records
 
 from .conftest import INSTALLATION
 
@@ -151,7 +151,7 @@ def test_each_token_lands_only_what_its_person_may_read(
     assert bruno_containers == {"C200", "C202"}
 
 
-def test_source_records_point_into_the_lake_and_carry_zone_and_thread(
+def test_source_records_point_into_the_lake_and_carry_container_and_thread(
     example_kit: Kit, live_emulator: LiveEmulator
 ) -> None:
     lake = MemoryLake()
@@ -173,8 +173,7 @@ def test_source_records_point_into_the_lake_and_carry_zone_and_thread(
     assert m2.thread_id == "example:C200:M1"
     assert records["example:C200:M1"].thread_id == "example:C200:M1"
     assert m2.author_id == "U101" and m2.role == "author"
-    assert m2.zone_key == base_zone_key("example", INSTALLATION, "channel", "C200")
-    assert m2.zone_key == "gf-zone/1|example|T-LARK01|channel|C200"
+    assert m2.container == {"container_id": "C200"}
     assert m2.lake_pointer == "/text"
     assert m2.media_type == "text/plain"
     assert m2.content_hash.startswith("sha256:")
@@ -214,6 +213,7 @@ def test_episodes_carry_the_threads_earlier_units_as_context(
     assert episodes["example:C200:M1"].context == []
     assert m3.reference_time == "2026-03-02T08:20:00.000000Z"
     assert m3.metadata["author_id"] == "U102"
+    assert m3.metadata["container.container_id"] == "C200"
     wide = {e.source_id: e for e in build_episodes(records, lake, context_window=5)}
     assert [c.source_id for c in wide["example:C200:M3"].context] == [
         "example:C200:M1",
@@ -239,7 +239,8 @@ def test_an_edited_unit_is_cast_from_its_latest_version(
     records = build_source_records(
         [*first.records, *later.records], example_kit.texts, lake
     ).records
-    assert len([r for r in records if r.source_record_id == "example:C202:M6"]) == 2
+    # one record per unit: the version read last
+    assert len([r for r in records if r.source_record_id == "example:C202:M6"]) == 1
     (m6,) = [
         e for e in build_episodes(records, lake) if e.source_id == "example:C202:M6"
     ]

@@ -118,16 +118,51 @@ def test_kits_root_finds_the_shipped_kits() -> None:
     assert (kits_root() / "example" / "pack.yaml").is_file()
 
 
-def test_access_and_people_on_resources_without_api_connector_are_reported(
+def test_people_on_a_resource_without_api_connector_are_reported(
     tmp_path: Path,
 ) -> None:
     root = tmp_path / "slack"
     shutil.copytree(KITS / "slack", root)
-    _edit_yaml(
-        root / "access.yaml",
-        lambda d: d["zones"][0].update(resource="source_records"),
-    )
     _edit_yaml(root / "texts.yaml", lambda d: d["people"].update(resource="ghosts"))
     problems = check_kit(load_kit(root))
-    assert "access: resource 'source_records' has no API connector" in problems
     assert "people: resource 'ghosts' has no API connector" in problems
+
+
+def test_an_api_connector_without_a_connection_is_reported(tmp_path: Path) -> None:
+    root = tmp_path / "jira"
+    shutil.copytree(KITS / "jira", root)
+    manifest = root / "manifests" / "jira.manifest.yaml"
+
+    def drop(names: set[str]):
+        def edit(data: dict) -> None:
+            bindings = data["bindings"]
+            bindings["connector_connection"] = [
+                c
+                for c in bindings["connector_connection"]
+                if c["connector"] not in names
+            ]
+
+        return edit
+
+    # a child without its own connection takes its parent's
+    _edit_yaml(manifest, drop({"jira_comments", "jira_role_actors"}))
+    assert check_kit(load_kit(root)) == []
+    # a parent without one leaves it and its children unconnected
+    _edit_yaml(manifest, drop({"jira_issues"}))
+    assert check_kit(load_kit(root)) == [
+        "manifest 'jira': API connector 'jira_issues' has no connector_connection",
+        "manifest 'jira': API connector 'jira_comments' has no connector_connection",
+    ]
+
+
+def test_a_join_on_a_resource_without_api_connector_is_reported(tmp_path: Path) -> None:
+    root = tmp_path / "jira"
+    shutil.copytree(KITS / "jira", root)
+
+    def edit(data: dict) -> None:
+        data["units"][1]["join"][1]["resource"] = "tickets"
+
+    _edit_yaml(root / "texts.yaml", edit)
+    assert check_kit(load_kit(root)) == [
+        "text unit 'comment': join resource 'tickets' has no API connector"
+    ]

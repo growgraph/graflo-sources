@@ -15,23 +15,51 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `APIDataSource`, resumes from a watermark, returns the new high-water marks, and writes each raw
   record once to a write-once `Lake` (`FileLake`, `MemoryLake`).
 - **SourceRecord records** (`graflo_sources.records.build_source_records`): one per text unit, with
-  lake address and JSON pointer, content hash, author and role, thread and access-zone key; units
-  without a zone are skipped, never emitted.
+  lake address and JSON pointer, content hash, author and role, thread and native `container`
+  (provider ids, `""` for no restriction); a unit without its container is skipped, never emitted.
 - **Episodes** (`graflo_sources.episodes.build_episodes`): text read from the lake and checked
-  against its hash, with the thread's earlier units of the same zone as context.
+  against its hash, with the thread's earlier units of the same container as context.
 - **CLI** `graflo-sources check | land | records | episodes`.
 - **Emulator** (`emulator` extra, `graflo-sources-emulator`): one fixture world behind a generic
   façade, a controlled clock, per-token permissions, scopes and expiry, tiered `429`s with rate
   headers, fault knobs, a recording write side, OAuth authorize/token/refresh/revoke, RS256 app JWTs,
   signed webhooks on clock advance; pytest fixtures and a container image.
-- **Slack kit** (`kits/slack/`): people as `Agent`s keyed by email, channels, and every message as
-  one SourceRecord, read channels -> history -> replies through dependent connectors; `access.yaml`
-  compiles channel membership.
-- **Slack façade** (`/slack`): `conversations.list|history|replies|members`, `users.list`,
-  `chat.postMessage`, Slack scopes and `ok: false` errors, and a message page at each permalink;
-  the `support` world (`--world-name support`).
-- **Access snapshots** (`graflo_sources.access.build_snapshot`, `land --authz`): accounts, groups,
-  base zones, `member`, `opens`, and principals with `holds` when mapped.
+- **Slack kit** (`kits/slack/`): people as `Agent`s keyed by email, `SlackAccount`s with their role
+  flags, conversations of every kind, `memberOf` and `inGroup`, and every message as one
+  SourceRecord in its conversation, read channels -> history -> replies through dependent
+  connectors.
+- **Slack façade** (`/slack`): `conversations.list|info|history|replies|members`, `users.list`,
+  `users.conversations`, `usergroups.list|users.list`, `chat.postMessage`, Slack scopes and
+  `ok: false` errors, and a message page at each permalink; reads follow Slack's rule for members,
+  guests, owners, admins, bots and deactivated accounts; the `support` world (`--world-name support`).
 - `texts.yaml`: `people` (an author's person key, `author_key`), `written_at_format: epoch`,
   `skip_when_same`, and `{path|digits}` in permalinks.
 - The lander reads child connectors (`parent`) and never moves a watermark back.
+- `texts.yaml`: `format: markdown | html`, rendered to plain text stored in the lake beside the
+  record; `split: headings` and `max_chars` make each section its own unit (`<unit id>#<anchor>`,
+  named by its heading).
+- **Jira kit** (`kits/jira/`) and **Jira façade** (`/jira`): users, projects, JQL issue search,
+  comments; descriptions and comments as SourceRecords keyed by issue id, secured and restricted ones
+  included, under their project, security level and visibility; Jira's access data (accounts,
+  groups, products, project roles and actors, permission grants, security levels and members) as
+  graph elements; the `support` world gains a Jira site. Issues carry summary, status, priority,
+  type, times, project, level and parent; outward links are edges named by link type; a printed
+  watermark resumes as given.
+- Jira façade: `issue/{key}` (old keys resolve), `changelog`, `applicationrole`, `group/bulk`,
+  `group/member`, `role`, `project/{key}/role`, `permissionscheme`, issue security schemes, levels
+  and members, `mypermissions` and `permissions/check`; every read follows Jira's browse, security
+  level and comment visibility rule, and inactive accounts are refused.
+- **S3 lake** (`graflo_sources.lake.S3Lake`): write-once over S3 with conditional puts; the CLI
+  takes `--lake s3://BUCKET[/PREFIX]`.
+- `graflo-sources land --resource NAME`: land only the named resources; an unknown name is refused.
+- `texts.yaml`: `container` on units (paths, fallbacks, `none_without`, `none_when`), `skip_if`,
+  and `join`s by record id or by another field, named and conditional; a unit they exclude, or whose
+  text fails to render, is skipped with its reason.
+- Run stamps: landed records carry `run_at`; `lander.landed_document()` adds it as `seen_at`; kit
+  membership edges carry `seen_at` and their containers a `*_seen_at` stamp of the same run.
+- `build_source_records()` emits each unit once, as read last.
+- `S3Lake`: a `403` read is unknown, not absent; `409` is compared again; `LakeAccessError`.
+
+### Changed
+
+- Requires graflo 1.20.0 or later.

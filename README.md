@@ -5,8 +5,8 @@ as data, plus the small runtime that lands its records and turns their text into
 emulator of the APIs to test it all against.
 
 ```
-kits/<provider>/          pack format 1.0: pack.yaml, manifests/, texts.yaml, access.yaml, connections/, sources/
-graflo_sources/           lander, lake, SourceRecord records, episodes, access snapshots, CLI
+kits/<provider>/          pack format 1.0: pack.yaml, manifests/, texts.yaml, connections/, sources/
+graflo_sources/           lander, lake, SourceRecord records, episodes, CLI
 graflo_sources/emulator/  provider façades over one fixture world (extra `emulator`)
 ```
 
@@ -25,19 +25,31 @@ uv sync --group dev --extra emulator
    writes nothing; an edited one lands beside its earlier version. The result carries each
    connector's new high-water mark, never older than the `since` it resumed from; pass it back as
    `since` on the next run. A child connector's watermark applies to its own requests: its parent
-   is read whole.
+   is read whole. Every landed record carries its run's start time, `run_at`, in the index (not in
+   the lake); `landed_document(lake, landed)` is the record as a kit manifest casts it, plus
+   `seen_at`, that time as ISO 8601 UTC.
 2. **Records.** `build_source_records()` reads the landed records back from the lake and emits one
    SourceRecord record per text unit declared in `texts.yaml`: `source_record_id`, `source_uri`
    (the provider permalink), `lake_key` and `lake_pointer`, `media_type`, `content_hash`,
-   `retrieved_at`, `author_id`, `author_key`, `role`, `thread_id`, `zone_key`. The kit manifest lands them
-   through its `source_records` push connector as `SourceRecord` and `wasAttributedTo`. A unit whose
-   zone cannot be computed is skipped and reported, never emitted.
+   `retrieved_at`, `author_id`, `author_key`, `role`, `thread_id`, `container`. The kit manifest
+   lands them through its `source_records` push connector as `SourceRecord` and `wasAttributedTo`.
+   `container` is the unit's native access container, name -> the provider's immutable id (a Slack
+   conversation; a Jira project, security level and comment visibility), `""` where the provider
+   states no restriction. A unit whose required id does not resolve is skipped and reported, never
+   emitted.
 3. **Episodes.** `build_episodes()` reads each text from the lake, checks it against
-   `content_hash`, and attaches up to `context_window` earlier units of the same thread and zone.
-   Episodes have SchemaCast's shape: `text, source_id, reference_time, metadata, context`.
-4. **Access.** `build_snapshot()` compiles one complete pull, through the kit's `access.yaml`, into
-   an authorization snapshot: accounts, groups, base zones, `member` and `opens`, plus principals
-   and `holds` for the accounts a caller maps to one. It states membership as of that pull.
+   `content_hash`, and attaches up to `context_window` earlier units of the same thread and the same
+   container. Episodes have SchemaCast's shape: `text, source_id, reference_time, metadata,
+   context`; the container is in `metadata` as `container.<name>` keys.
+
+Kits ingest each provider's access data as it states it -- accounts, memberships, roles, grants,
+security levels -- as graph elements of their manifests. They compute no access decision.
+
+**Run stamps.** Writes only upsert, so a membership a later run no longer lands would linger. Each
+membership-bearing edge carries `seen_at`, its run's time, and its container carries the same
+run's time in a named field, written from the container's own record, so a container whose list
+came back empty is stamped too. An edge holds only while its `seen_at` equals its container's
+stamp. A stamp is current only for a run that lands the container's resource with its members'.
 
 ```bash
 export EXAMPLE_SOURCE_TOKEN=emu-ada
@@ -56,7 +68,7 @@ graflo-sources episodes --lake ./lake --records records.jsonl --context-window 3
 
 ```yaml
 version: "1"
-provider: example                    # prefix of unit ids and zone keys
+provider: example                    # prefix of unit ids
 records:                             # how the lander names each resource's records
   messages: {id: [container, id]}
 units:
@@ -67,89 +79,176 @@ units:
     unit_id: [container, id]         # -> example:C200:M1
     written_at: created_at
     author: author
-    access_zone:                     # base zones the unit requires, all of them
-      - {kind: channel, field: container}
+    container:                       # name -> path of an immutable native id
+      container_id: container
+      level_id: {path: security.id, none_without: security}   # "" where security is null
+      visibility: {path: visibility.type, none_without: visibility, none_when: unset}   # or absent
     thread: [container, thread]      # a missing field makes the unit its own thread
-    format: plain
+    format: plain                    # or markdown, html: rendered to plain text
+    split: null                      # or headings: one unit per section, <unit id>#<anchor>
+    max_chars: null                  # cut a longer section between paragraphs
     permalink: "{base_url}/archives/{container}/{id}"   # {ts|digits} keeps only digits
     metadata: [container]
     written_at_format: iso           # or epoch (Unix seconds); records carry ISO 8601 UTC
     skip_when_same: [id, thread]     # optional: an item with both equal is no unit of this kind
+    skip_if: {subtype: [channel_join]}   # optional: path -> values that make an item no unit
+    join:                            # optional: other landed records paths read, in order
+      - {resource: containers, by: container}
+      - {name: role, resource: roles, by: visibility.value, match: name, when: {visibility.type: role}}
 people:                              # optional: author id -> person key, as `author_key`
   resource: people
   id: id
   key: email
 ```
 
-Paths are dot paths, resolved on the list item first, then on the record. A zone key is
-`gf-zone/1|<provider>|<installation>|<kind>|<immutable id>`; a unit requiring several zones gets a
-composite key only when a `zone_id` function is passed.
+Paths are dot paths, resolved on the list item first, then on the record, then on each `join`ed
+record, then as `<join name>.<path>`. A join finds the latest landed record of its resource whose id
+(or value at `match`) is the value at `by`; it applies only where its `when` holds, and one that
+applies but finds no record skips the unit. A container path may be a list, tried in order. A
+container id is a scalar, not empty, not `-` and not padded; `none_without` makes it `""` where
+that path holds null or nothing, and required where it holds a restriction. An absent key skips the
+unit, unless `none_when: unset` says the provider leaves the key out for no restriction. A unit
+landed several times (re-pulled, edited, moved) is emitted once, as read last.
 
-## `access.yaml`
+### Formats and sections
 
-```yaml
-version: "1"
-accounts: {resource: users, id: id, email: profile.email, label: real_name}
-groups:
-  - kind: team                       # one group per installation
-    members: {resource: users, account: id, unless: [deleted, is_bot]}
-  - kind: channel-members            # one group per value of `key` in a membership record
-    key: channel
-    members: {resource: channel_members, account: value}
-zones:
-  - kind: channel                    # the kind texts.yaml names in access_zone
-    resource: channels
-    id: id
-    opened_by:                       # any of them opens the zone
-      - {group: channel-members, key: id}
-      - {group: team, unless: [is_private]}
-```
+A `plain` unit without `split` or `max_chars` points into its landed record (`lake_pointer`). Any
+other unit is rendered to plain text first: HTML block elements become paragraphs and `<br>` a line
+break, script and style are dropped, entities unescaped; Markdown loses heading markers, emphasis and
+link syntax, and keeps code blocks verbatim. `split: headings` starts a section at every heading
+(Markdown `#`, HTML `h1`-`h6`), the heading as its first line; `max_chars` cuts a longer section
+between paragraphs (a longer paragraph stays whole). A section is `<unit id>#<anchor>`: its
+heading lower-cased with other characters as `-` (`#next-steps`), `~<k>` for the k-th section under
+the same heading, `_top` for text before the first heading, and `.<n>` for the second and later
+pieces `max_chars` cuts. An anchor does not move when sections are added above it; a section whose
+heading is renamed gets a new id, and one that disappears is no longer emitted, while the records
+emitted for it before remain. A text that fails to render skips its unit, with the reason.
 
-Only declared groups open a zone. The snapshot is JSON Lines: a `snapshot` header (`provider`,
-`installation`, `taken_at`), then one row per `principal`, `account`, `group`, `zone` (`key`,
-`zone_id`, `kind`, `container_id`), `holds`, `member` and `opens` (`source`, `target`). Ids are
-`<provider>|<installation>|account|<id>` and `<provider>|<installation>|<group kind>[|<key>]`;
-zones are named by key. `zone_id` is filled only when a zone id function is passed.
+The rendered text is stored in the lake, once, beside the raw record, which stays as landed:
+`<record directory>/units/<unit name>/<unit id>/<section>/<text hash>.txt` (`<section>` is `0` for an
+unsplit text, the anchor otherwise). The record points at that object with `lake_pointer: ""`, `media_type: text/plain`
+and `content_hash` over exactly that text; `build_episodes()` checks it as for any unit. An unchanged
+body re-pulled lands on the keys it has.
 
 ## The Slack kit
 
-`kits/slack/` reads `users.list`, `conversations.list` (public and private channels), and per
-channel `conversations.members` and `conversations.history`, then `conversations.replies` per
-thread. People are `Agent`s keyed by email, with `slack_id` (a secondary identity) written from the
-messages they author; channels are `Channel`s; every message and reply is one SourceRecord
-(`slack:<channel>:<ts>`), attributed to its author's `Agent`. Membership compiles into the
-snapshot: a public channel is opened by the team and its members, a private one by its members.
-DMs are not read. A message edited after it was landed is not read again: the watermark is on `ts`.
+`kits/slack/` reads `users.list`, `conversations.list` (public and private channels, group DMs and
+DMs, archived ones too), per conversation `conversations.members` and `conversations.history`, then
+`conversations.replies` per thread, and `usergroups.list` with `usergroups.users.list`. People are
+`Agent`s keyed by email; each user is a `SlackAccount` (`slack_id`, `team_id`, `email`, and the flags
+`deleted`, `is_admin`, `is_owner`, `is_primary_owner`, `is_restricted`, `is_ultra_restricted`,
+`is_bot`, `is_app_user`, `is_workflow_bot`, `is_invited_user`, `is_stranger`) with `accountOf` to its
+Agent; conversations are `Channel`s (`channel_id`, `name`, `is_private`, `is_im`, `is_mpim`,
+`is_archived`, `is_general`); current members are `memberOf` edges, user group members `inGroup`.
+Every message and reply is one SourceRecord (`slack:<channel>:<ts>`, `channel_id` its container),
+attributed to its author's `Agent`; Slack's own messages (joins, leaves, conversions) are skipped. A
+message edited after it was landed is not read again: the watermark is on `ts`. The token reads what
+its user may, so the landing covers exactly that user's visibility: another user's DM is never
+landed. A bot token fails on a public channel it is not in (`not_in_channel`). Stamps:
+`memberOf{seen_at}` with `Channel.members_seen_at`, `inGroup{seen_at}` with
+`UserGroup.members_seen_at`.
 
 ```bash
 graflo-sources-emulator --world-name support &
 export SLACK_SOURCE_TOKEN=xoxp-emu-ann
 graflo-sources land --kit kits/slack --base-url http://localhost:8790/slack/api \
-    --token-env SLACK_SOURCE_TOKEN --lake ./lake --installation T0KESTREL --index landed.jsonl \
-    --authz authz.jsonl --holds-by-email
+    --token-env SLACK_SOURCE_TOKEN --lake ./lake --installation T0KESTREL --index landed.jsonl
 graflo-sources records --kit kits/slack --lake ./lake --index landed.jsonl \
     --base-url http://localhost:8790/slack --out records.jsonl
 curl -H "Authorization: Bearer xoxp-emu-jonas" -d channel=C0SUPPORT1 \
     -d text="The Berlin pump stopped again." http://localhost:8790/slack/api/chat.postMessage
 ```
 
-`--holds-by-email` links accounts to principals by email; use it only where the deployment attests
-the provider's emails as verified. The token reads what its person may: a snapshot or a pull made
-with a non-member's token has no private channel in it.
+## The Jira kit
+
+`kits/jira/` reads Jira Cloud's REST API v3: `users/search`, `project/search` (with its lead), issues
+by JQL search (`search/jql`, paged by `nextPageToken`, fields plus `renderedFields`), per issue its
+comments (`issue/{id}/comment`, `renderedBody`), and the site's access data: `group/bulk` and
+`group/member` (inactive members too), `applicationrole`, `role`, per project its roles and their
+actors (`roledetails`, `role/{id}`) and its permission scheme, `permissionscheme`, and the issue
+security schemes (`issuesecurityschemes`, `.../project`, `.../{id}`, `.../{id}/members`).
+
+People are `Agent`s keyed by email with `atlassian_id` (the accountId, secondary identity
+`atlassian`); each account is a `JiraAccount` (`account_id`, `account_type`, `app_type`, `active`,
+`guest`, `email`) with `accountOf`. `Project`s (`project_id`, `key`, `name`, `lead_account_id`) and
+`Issue`s (keyed by the immutable issue id, the key as the `issue_key` identity; summary, status,
+priority, type, times, `project_id`, `security_level_id`, `parent_id`) carry `inProject`,
+`reportedBy`, `assignedTo` and outward links named by link type (`duplicates`, `blocks`, `clones`,
+`relatesTo`). The access data is `Group` (`group_id`, `name`) with `memberOf`, `ApplicationRole`
+(`key`, `name`) with `grantsApp` from its groups, `ProjectRole` (`role_id`, `name`) with
+`roleActor{project_id}` from users and groups, `PermissionGrant` (`grant_id`, `permission`,
+`holder_type`, `parameter`: the holder's group id, role id, account id or product key) with
+`grantIn` per project, `SecurityLevel` (`level_id`, `name`) with `levelOf` per project, and
+`LevelMember` (`member_id`, `holder_type`, `parameter`) with `memberIn`. Stamps: `memberOf` with
+`Group.members_seen_at`, `grantsApp` with `ApplicationRole.groups_seen_at`, `roleActor` with
+`Project.actors_seen_at`, `grantIn` with `Project.grants_seen_at`, `levelOf` with
+`Project.levels_seen_at`, `memberIn` with `SecurityLevel.members_seen_at`; every edge's is
+`seen_at`.
+
+Each description section and each comment is one SourceRecord in the issue's thread
+(`jira:<issue id>#<anchor>`, `jira:<issue id>:<comment id>`, the key in `metadata`), rendered from
+HTML, with the browse URL as permalink; ids do not change when an issue moves. A description is
+written as of the issue's `created`, its sections in document order. Its container is
+`project_id`, `security_level_id` (a sub-task's is its parent's), `visibility_type` (`group`,
+`role`) and `visibility_id` (the group's id, or the role's id found by name among the roles), `""`
+for none. Secured issues and restricted comments are landed like any other: the ingesting account
+must read every project, level, group and role the site restricts by. The access routes need an
+administrator's token; another token lands with `--resource users --resource projects --resource
+issues --resource comments`.
+
+```bash
+export JIRA_SOURCE_TOKEN=jira-emu-ann
+graflo-sources land --kit kits/jira --base-url http://localhost:8790/jira \
+    --token-env JIRA_SOURCE_TOKEN --lake ./lake --installation T0KESTREL --index landed.jsonl
+graflo-sources records --kit kits/jira --lake ./lake --index landed.jsonl \
+    --base-url http://localhost:8790/jira --out records.jsonl
+```
+
+Issues resume by JQL (`updated >= '<mark>'`): pass the printed mark back with `--since
+jira_issues=<mark>`; the watermark renders it as JQL's `yyyy-MM-dd HH:mm` in UTC. Jira reads JQL
+dates in the pulling account's profile time zone, so set that account's time zone to UTC: in any
+other zone a resume skips or re-reads updates by the offset.
+
+## The S3 lake
+
+`S3Lake(client, bucket, prefix)` (or `S3Lake.from_config(S3GeneralizedConnConfig)`) is a lake in a
+bucket; the address is the key, as for `FileLake`. A put reads the key first: the same bytes are a
+no-op, different bytes `LakeConflictError`. A new key is written with `If-None-Match: *`, so a
+racing writer gets the server's `412` (and a `409` is compared once more); a server answering `501`
+to the condition is written to without it, never over a key it would not let us read. A read
+refused with `403` leaves the key unknown, not absent: the conditional put decides, and a key that
+exists but cannot be read, or a refused put, raises `LakeAccessError`. A server that ignores
+`If-None-Match` is not detected. On the CLI, `--lake s3://BUCKET[/PREFIX]` reads `LAKE_S3_ENDPOINT_URL`,
+`LAKE_S3_REGION`, `LAKE_S3_ACCESS_KEY_ID` and `LAKE_S3_SECRET_ACCESS_KEY` (unset credentials fall
+back to boto3's `AWS_*`). `uv run pytest --run-s3` adds the live test, against SeaweedFS on
+`localhost:8333` by default.
 
 ## The emulator
 
 `create_app()` serves every façade over one world: `larkspur` by default, or `support`
 (`load_world(name=...)`, `--world-name`), both fictional companies under
 `graflo_sources/emulator/worlds/`. Each token belongs to a person and reads only what that person
-may: private containers are visible to their members only.
+may, by the provider's own rule. Slack: members read a conversation, full members also every public
+channel, guests only theirs, owners and admins nothing more, bots only where they are members, and
+deactivated accounts nothing; membership changes, conversions to private and archiving follow the
+clock. Jira: browse the project (permission-scheme grants to products, groups, users, project roles,
+the lead, the reporter or assignee, or anyone), be in the issue's security level (a sub-task's is its
+parent's), and hold a restricted comment's group or role; inactive accounts read nothing. The
+`support` world holds both: owners, admins, guests, a bot, a deactivated author, DMs, a converted and
+an archived channel, user groups; a Jira site with groups, products, roles with user and group
+actors, schemes, a security level, a sub-task, a moved issue, comments restricted to a role and to a
+group, an app account and an account whose email is hidden.
 
 | Route | Purpose |
 |---|---|
 | `/generic/v1/people`, `/containers`, `/messages` | The generic façade: offset and cursor paging, `since` on messages, `POST /messages` |
-| `/slack/api/conversations.list`, `.history`, `.replies`, `.members`, `users.list` | The Slack façade: `ok`/`error` bodies, cursor at `response_metadata.next_cursor`, `oldest`/`latest`, Slack scopes |
+| `/slack/api/conversations.list`, `.info`, `.history`, `.replies`, `.members`, `users.list`, `users.conversations`, `usergroups.list`, `usergroups.users.list` | The Slack façade: `ok`/`error` bodies, cursor at `response_metadata.next_cursor`, `oldest`/`latest`, Slack scopes per conversation type, `channel_join`/`channel_leave` messages |
 | `POST /slack/api/chat.postMessage` | JSON or form; readable at once in `conversations.history` |
 | `/slack/archives/<channel>/p<ts digits>`, `/slack/signin?token=` | The message page a permalink opens, for the header token or the cookie `signin` sets |
+| `/jira/rest/api/3/search/jql`, `issue/{key}`, `issue/{key}/comment`, `issue/{key}/changelog`, `users/search`, `project/search` | The Jira façade: bounded JQL, `nextPageToken` and `startAt` paging, `renderedFields`/`renderedBody`, OAuth scopes, gateway 401s and `errorMessages` bodies; a hidden issue answers 404 |
+| `/jira/rest/api/3/applicationrole`, `group/bulk`, `group/member`, `role`, `project/{id}/role[/{id}]`, `roledetails`, `permissionscheme`, `issuesecurityschemes...`, `securitylevel/{id}` | Products, groups, roles and their actors, grants, security schemes, levels and members, for administrators |
+| `/jira/rest/api/3/mypermissions`, `POST permissions/check` | The caller's, or for an administrator anyone's, permissions by the rule every read follows |
+| `/jira/browse/<key>`, `/jira/signin?token=` | The issue page, for the header token or the cookie `signin` sets |
 | `POST /_emu/clock` | `{"set": ISO}` or `{"advance_s": N}`; delivers the webhooks the clock passes |
 | `PUT`/`DELETE /_emu/faults` | Inject 5xx, `429` with `Retry-After`, latency, a malformed body |
 | `GET /_emu/writes` | Writes the façades accepted |
@@ -171,7 +270,7 @@ builds the emulator alone; `kits/example/sources/emulator/docker-compose.yaml` s
 ## Development
 
 ```bash
-uv run pytest
+uv run pytest                      # --run-s3 adds the live S3 lake test
 uv run ty check graflo_sources test
 ```
 

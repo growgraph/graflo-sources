@@ -1,0 +1,590 @@
+# The Jira kit's manifest.
+#
+# People, their Atlassian accounts, projects and issues are vertices, and so is
+# Jira's own access data, ingested as Jira states it: groups and their members,
+# products and the groups granted them, project roles and their actors per
+# project, permission grants, issue security levels and their members.
+# Descriptions and comments are not vertices: the lander keeps each issue and
+# comment in the lake, and their text comes back through the `source_records`
+# push connector as SourceRecords attributed to their author's Agent, naming the
+# project, security level and comment visibility they are under.
+schema:
+    metadata:
+        name: jira
+        version: "0.2.0"
+        description: >-
+            Jira people, accounts, groups, roles, permission grants, security levels,
+            projects, issues and their links, and text provenance.
+    core_schema:
+        vertex_config:
+            vertices:
+            -   name: Agent
+                description: A person; keyed by email, so one person is one Agent across tools.
+                semantics:
+                    iri: http://www.w3.org/ns/prov#Agent
+                    exact_match: [http://www.w3.org/ns/prov#Agent]
+                properties:
+                -   {name: agent_id, type: STRING}
+                -   {name: label, type: STRING}
+                -   {name: agent_kind, type: STRING}
+                -   {name: email, type: STRING}
+                -   {name: atlassian_id, type: STRING}
+                identity: [agent_id]
+                secondary_identities:
+                -   {name: atlassian, fields: [atlassian_id]}
+            -   name: JiraAccount
+                description: An Atlassian account; an inactive one reads nothing.
+                properties:
+                -   {name: account_id, type: STRING}
+                -   {name: account_type, type: STRING}
+                -   {name: app_type, type: STRING}
+                -   {name: active, type: BOOL}
+                -   {name: guest, type: BOOL}
+                -   {name: email, type: STRING}
+                identity: [account_id]
+            -   name: Group
+                description: A site group, keyed by its immutable id.
+                properties:
+                -   {name: group_id, type: STRING}
+                -   {name: name, type: STRING}
+                -   {name: members_seen_at, type: STRING}
+                identity: [group_id]
+            -   name: ApplicationRole
+                description: Product access, held through groups.
+                properties:
+                -   {name: key, type: STRING}
+                -   {name: name, type: STRING}
+                -   {name: groups_seen_at, type: STRING}
+                identity: [key]
+            -   name: ProjectRole
+                description: A project role; its actors are set per project.
+                properties:
+                -   {name: role_id, type: INT}
+                -   {name: name, type: STRING}
+                identity: [role_id]
+            -   name: PermissionGrant
+                description: >-
+                    One grant of a permission scheme: the permission and its holder
+                    (`parameter`: a group id, role id, account id or product key;
+                    unset for any).
+                properties:
+                -   {name: grant_id, type: INT}
+                -   {name: permission, type: STRING}
+                -   {name: holder_type, type: STRING}
+                -   {name: parameter, type: STRING}
+                identity: [grant_id]
+            -   name: SecurityLevel
+                description: An issue security level; an issue at it is read by its members only.
+                properties:
+                -   {name: level_id, type: STRING}
+                -   {name: name, type: STRING}
+                -   {name: members_seen_at, type: STRING}
+                identity: [level_id]
+            -   name: LevelMember
+                description: One holder of a security level, as a grant names it.
+                properties:
+                -   {name: member_id, type: INT}
+                -   {name: holder_type, type: STRING}
+                -   {name: parameter, type: STRING}
+                identity: [member_id]
+            -   name: Project
+                description: A Jira project; its browse permission decides who reads its issues.
+                properties:
+                -   {name: project_id, type: STRING}
+                -   {name: key, type: STRING}
+                -   {name: name, type: STRING}
+                -   {name: lead_account_id, type: STRING}
+                -   {name: actors_seen_at, type: STRING}
+                -   {name: grants_seen_at, type: STRING}
+                -   {name: levels_seen_at, type: STRING}
+                identity: [project_id]
+            -   name: Issue
+                description: >-
+                    A Jira issue, keyed by its immutable id; its key changes when the
+                    issue moves, and finds it as the `issue_key` identity.
+                properties:
+                -   {name: key, type: STRING}
+                -   {name: issue_id, type: STRING}
+                -   {name: summary, type: STRING}
+                -   {name: status, type: STRING}
+                -   {name: priority, type: STRING}
+                -   {name: issue_type, type: STRING}
+                -   {name: created, type: DATETIME}
+                -   {name: updated, type: DATETIME}
+                -   {name: project_id, type: STRING}
+                -   {name: security_level_id, type: STRING}
+                -   {name: parent_id, type: STRING}
+                identity: [issue_id]
+                secondary_identities:
+                -   {name: issue_key, fields: [key]}
+            -   name: SourceRecord
+                description: >-
+                    A description section or a comment: where its text is in the lake
+                    and a hash of it, never the text.
+                semantics:
+                    iri: http://www.w3.org/ns/prov#Entity
+                    exact_match: [http://www.w3.org/ns/prov#Entity]
+                properties:
+                -   {name: source_record_id, type: STRING}
+                -   {name: source_uri, type: STRING}
+                -   {name: media_type, type: STRING}
+                -   {name: content_hash, type: STRING}
+                -   {name: retrieved_at, type: DATETIME}
+                -   {name: lake_key, type: STRING}
+                -   {name: lake_pointer, type: STRING}
+                -   {name: thread_id, type: STRING}
+                -   {name: project_id, type: STRING}
+                -   {name: security_level_id, type: STRING}
+                -   {name: visibility_type, type: STRING}
+                -   {name: visibility_id, type: STRING}
+                identity: [source_record_id]
+        edge_config:
+            edges:
+            -   source: SourceRecord
+                target: Agent
+                relation: wasAttributedTo
+                semantics:
+                    iri: http://www.w3.org/ns/prov#wasAttributedTo
+                    exact_match: [http://www.w3.org/ns/prov#wasAttributedTo]
+                properties:
+                -   {name: role, type: STRING}
+            -   {source: Issue, target: Project, relation: inProject}
+            -   {source: Issue, target: Agent, relation: reportedBy}
+            -   {source: Issue, target: Agent, relation: assignedTo}
+            # Outward issue links, from the issue that holds them, named by link type.
+            -   {source: Issue, target: Issue, relation: duplicates}
+            -   {source: Issue, target: Issue, relation: blocks}
+            -   {source: Issue, target: Issue, relation: clones}
+            -   {source: Issue, target: Issue, relation: relatesTo}
+            -   {source: JiraAccount, target: Agent, relation: accountOf}
+            # Each access edge is as of the run that landed it, `seen_at`: it holds
+            # while that equals its container's stamp (Group.members_seen_at,
+            # ApplicationRole.groups_seen_at, Project.actors_seen_at / grants_seen_at /
+            # levels_seen_at, SecurityLevel.members_seen_at).
+            -   {source: JiraAccount, target: Group, relation: memberOf, properties: [{name: seen_at, type: STRING}]}
+            -   {source: Group, target: ApplicationRole, relation: grantsApp, properties: [{name: seen_at, type: STRING}]}
+            # An actor of a role in one project: the edge is keyed by its project too.
+            -   source: JiraAccount
+                target: ProjectRole
+                relation: roleActor
+                properties: [{name: project_id, type: STRING}, {name: seen_at, type: STRING}]
+                identities: [[project_id]]
+            -   source: Group
+                target: ProjectRole
+                relation: roleActor
+                properties: [{name: project_id, type: STRING}, {name: seen_at, type: STRING}]
+                identities: [[project_id]]
+            -   {source: PermissionGrant, target: Project, relation: grantIn, properties: [{name: seen_at, type: STRING}]}
+            -   {source: SecurityLevel, target: Project, relation: levelOf, properties: [{name: seen_at, type: STRING}]}
+            -   {source: LevelMember, target: SecurityLevel, relation: memberIn, properties: [{name: seen_at, type: STRING}]}
+    db_profile: {}
+
+ingestion_model:
+    resources:
+    # The account always; the Agent only for a visible email (an Agent without
+    # one has no identity and is not written); `atlassian_id` is the accountId.
+    -   name: users
+        pipeline:
+        -   vertex: JiraAccount
+            from:
+                account_id: accountId
+                account_type: accountType
+                app_type: appType
+                active: active
+                guest: guest
+                email: emailAddress
+        -   vertex: Agent
+            from: {agent_id: emailAddress, email: emailAddress, label: displayName, atlassian_id: accountId}
+        -   edge: {from: JiraAccount, to: Agent, relation: accountOf}
+
+    -   name: projects
+        pipeline:
+        -   vertex: Project
+            from:
+                project_id: id
+                key: key
+                name: name
+                lead_account_id: lead.accountId
+                actors_seen_at: seen_at
+                grants_seen_at: seen_at
+                levels_seen_at: seen_at
+
+    -   name: groups
+        pipeline:
+        -   vertex: Group
+            from: {group_id: groupId, name: name, members_seen_at: seen_at}
+
+    # One row per member, inactive ones included, with the group it was read for.
+    -   name: group_members
+        pipeline:
+        -   vertex: JiraAccount
+            from: {account_id: accountId}
+            lookup_only: true
+        -   vertex: Group
+            from: {group_id: group}
+            lookup_only: true
+        -   edge: {from: JiraAccount, to: Group, relation: memberOf}
+
+    -   name: application_roles
+        pipeline:
+        -   vertex: ApplicationRole
+            from: {key: key, name: name, groups_seen_at: seen_at}
+        -   descend:
+                key: groupDetails
+                apply:
+                -   vertex: Group
+                    from: {group_id: groupId}
+                    lookup_only: true
+        -   edge: {from: Group, to: ApplicationRole, relation: grantsApp}
+
+    -   name: project_roles
+        pipeline:
+        -   vertex: ProjectRole
+            from: {role_id: id, name: name}
+
+    # A user or a group actor of a role, in the project it was read for.
+    -   name: role_actors
+        pipeline:
+        -   vertex: ProjectRole
+            from: {role_id: role}
+            lookup_only: true
+        -   vertex: JiraAccount
+            from: {account_id: actorUser.accountId}
+            lookup_only: true
+        -   vertex: Group
+            from: {group_id: actorGroup.groupId}
+            lookup_only: true
+        -   edge: {from: JiraAccount, to: ProjectRole, relation: roleActor}
+        -   edge: {from: Group, to: ProjectRole, relation: roleActor}
+
+    # Every scheme's grants, each once; `grantIn` per project that uses the scheme.
+    -   name: permission_schemes
+        pipeline:
+        -   descend:
+                key: permissions
+                apply:
+                -   vertex: PermissionGrant
+                    from: {grant_id: id, permission: permission, holder_type: holder.type, parameter: holder.value}
+
+    -   name: permission_grants
+        pipeline:
+        -   vertex: PermissionGrant
+            from: {grant_id: id}
+            lookup_only: true
+        -   vertex: Project
+            from: {project_id: project}
+            lookup_only: true
+        -   edge: {from: PermissionGrant, to: Project, relation: grantIn}
+
+    # Every level once, its members per level; `levelOf` per project using its scheme.
+    -   name: security_levels
+        pipeline:
+        -   vertex: SecurityLevel
+            from: {level_id: id, name: name, members_seen_at: seen_at}
+
+    -   name: level_members
+        pipeline:
+        -   vertex: LevelMember
+            from: {member_id: id, holder_type: holder.type, parameter: holder.value}
+        -   vertex: SecurityLevel
+            from: {level_id: level}
+            lookup_only: true
+        -   edge: {from: LevelMember, to: SecurityLevel, relation: memberIn}
+
+    -   name: project_levels
+        pipeline:
+        -   vertex: SecurityLevel
+            from: {level_id: id}
+            lookup_only: true
+        -   vertex: Project
+            from: {project_id: project}
+            lookup_only: true
+        -   edge: {from: SecurityLevel, to: Project, relation: levelOf}
+
+    # People are found by accountId (their `atlassian` identity), never created here.
+    -   name: issues
+        pipeline:
+        -   vertex: Issue
+            from:
+                key: key
+                issue_id: id
+                summary: fields.summary
+                status: fields.status.name
+                priority: fields.priority.name
+                issue_type: fields.issuetype.name
+                created: fields.created
+                updated: fields.updated
+                project_id: fields.project.id
+                security_level_id: fields.security.id
+                parent_id: fields.parent.id
+        -   descend:
+                key: fields
+                apply:
+                -   descend:
+                        key: project
+                        apply:
+                        -   vertex: Project
+                            from: {project_id: id}
+                            lookup_only: true
+                -   descend:
+                        key: reporter
+                        apply:
+                        -   vertex: Agent
+                            from: {atlassian_id: accountId}
+                            lookup_only: true
+                            find: atlassian
+                -   descend:
+                        key: assignee
+                        apply:
+                        -   vertex: Agent
+                            from: {atlassian_id: accountId}
+                            lookup_only: true
+                            find: atlassian
+                # One link per entry; an inward one has no outwardIssue and names no issue.
+                -   descend:
+                        key: issuelinks
+                        apply:
+                        -   vertex: Issue
+                            from: {issue_id: outwardIssue.id}
+                            lookup_only: true
+                            extraction_scope: mapped_only
+        -   edge: {from: Issue, to: Project, relation: inProject, exclude_source: fields}
+        -   edge:
+                from: Issue
+                to: Agent
+                relation: reportedBy
+                exclude_source: fields
+                match_target: reporter
+                target_match: atlassian
+        -   edge:
+                from: Issue
+                to: Agent
+                relation: assignedTo
+                exclude_source: fields
+                match_target: assignee
+                target_match: atlassian
+        # The relation is the link type's outward name; an unmapped type writes no edge.
+        -   edge:
+                from: Issue
+                to: Issue
+                relation_field: type.outward
+                relation_map: {duplicates: duplicates, blocks: blocks, clones: clones, relates to: relatesTo}
+                relation_map_only: true
+                exclude_source: fields
+                match_target: issuelinks
+
+    -   name: comments
+        pipeline:
+        -   vertex: Issue
+            from: {issue_id: issue}
+            lookup_only: true
+
+    # A project's roles, read to ask each for its actors; and the security
+    # schemes and their projects, read to ask each scheme for its levels.
+    -   name: roles
+        pipeline:
+        -   vertex: Project
+            from: {project_id: project}
+            lookup_only: true
+
+    -   name: security_schemes
+        pipeline: []
+
+    -   name: security_projects
+        pipeline:
+        -   vertex: Project
+            from: {project_id: projectId}
+            lookup_only: true
+
+    # One row per description section or comment, from graflo_sources: the author's
+    # Agent is keyed by `author_key` (email) and gains `atlassian_id` from `author_id`;
+    # the container names the record's project, security level and visibility,
+    # "" where Jira states none.
+    -   name: source_records
+        pipeline:
+        -   vertex: SourceRecord
+            from:
+                source_record_id: source_record_id
+                source_uri: source_uri
+                media_type: media_type
+                content_hash: content_hash
+                retrieved_at: retrieved_at
+                lake_key: lake_key
+                lake_pointer: lake_pointer
+                thread_id: thread_id
+                project_id: container.project_id
+                security_level_id: container.security_level_id
+                visibility_type: container.visibility_type
+                visibility_id: container.visibility_id
+        -   vertex: Agent
+            from: {agent_id: author_key, atlassian_id: author_id}
+        -   edge:
+                from: SourceRecord
+                to: Agent
+                relation: wasAttributedTo
+
+bindings:
+    connectors:
+    # A bare list: an empty page ends it.
+    -   name: jira_users
+        resource_name: users
+        path: /rest/api/3/users/search
+        retries: 3
+        pagination:
+            request: {strategy: offset, offset_param: startAt, limit_param: maxResults, page_size: 100}
+
+    -   name: jira_projects
+        resource_name: projects
+        path: /rest/api/3/project/search
+        retries: 3
+        params: {expand: lead}
+        pagination:
+            request: {strategy: offset, offset_param: startAt, limit_param: maxResults, page_size: 50}
+            response: {records_path: values, total_count_path: total, offset_path: startAt}
+
+    # JQL search must be bounded; a resumed run asks for issues updated since the mark,
+    # cut to the minute in UTC: JQL dates are `yyyy-MM-dd HH:mm`. Jira reads them in
+    # the pulling account's profile time zone, which must be UTC.
+    -   name: jira_issues
+        resource_name: issues
+        path: /rest/api/3/search/jql
+        retries: 3
+        params:
+            jql: "updated >= '1970-01-01 00:00' ORDER BY updated ASC"
+            fields: summary,status,issuetype,priority,project,reporter,assignee,created,updated,issuelinks,description,security,parent
+            expand: renderedFields
+            maxResults: 100
+        pagination:
+            request: {strategy: cursor, cursor_param: nextPageToken}
+            response: {records_path: issues, cursor_path: nextPageToken}
+        watermark:
+            field: fields.updated
+            param: jql
+            template: "updated >= '{value}' ORDER BY updated ASC"
+            format: "%Y-%m-%d %H:%M"
+
+    # One request per issue; rows carry the issue id and its project id.
+    -   name: jira_comments
+        resource_name: comments
+        path: /rest/api/3/issue/{issue}/comment
+        params: {expand: renderedBody, orderBy: created}
+        parent: {connector: jira_issues, fields: {issue: id, project: fields.project.id}}
+        pagination:
+            request: {strategy: offset, offset_param: startAt, limit_param: maxResults, page_size: 100}
+            response: {records_path: comments, total_count_path: total, offset_path: startAt}
+
+    -   name: jira_groups
+        resource_name: groups
+        path: /rest/api/3/group/bulk
+        retries: 3
+        pagination: &jira_page
+            request: {strategy: offset, offset_param: startAt, limit_param: maxResults, page_size: 50}
+            response: {records_path: values, total_count_path: total, offset_path: startAt}
+
+    -   name: jira_group_members
+        resource_name: group_members
+        path: /rest/api/3/group/member
+        params: {groupId: "{group}", includeInactiveUsers: true}
+        parent: {connector: jira_groups, fields: {group: groupId}}
+        pagination: *jira_page
+
+    # One page each: a bare list.
+    -   name: jira_application_roles
+        resource_name: application_roles
+        path: /rest/api/3/applicationrole
+        retries: 3
+        pagination: &jira_one
+            request: {strategy: cursor}
+
+    -   name: jira_project_roles
+        resource_name: project_roles
+        path: /rest/api/3/role
+        retries: 3
+        pagination: *jira_one
+
+    -   name: jira_roles
+        resource_name: roles
+        path: /rest/api/3/project/{project}/roledetails
+        parent: {connector: jira_projects, fields: {project: id}}
+
+    # One page: the role, and its actors as the rows.
+    -   name: jira_role_actors
+        resource_name: role_actors
+        path: /rest/api/3/project/{project_id}/role/{role}
+        parent: {connector: jira_roles, fields: {project_id: project, role: id}}
+        pagination:
+            request: {strategy: cursor}
+            response: {records_path: actors}
+
+    -   name: jira_permission_schemes
+        resource_name: permission_schemes
+        path: /rest/api/3/permissionscheme
+        retries: 3
+        params: {expand: permissions}
+        pagination:
+            request: {strategy: cursor}
+            response: {records_path: permissionSchemes}
+
+    # One page: the project's permission scheme, and its grants as the rows.
+    -   name: jira_permission_grants
+        resource_name: permission_grants
+        path: /rest/api/3/project/{project}/permissionscheme
+        params: {expand: permissions}
+        parent: {connector: jira_projects, fields: {project: id}}
+        pagination:
+            request: {strategy: cursor}
+            response: {records_path: permissions}
+
+    -   name: jira_security_schemes
+        resource_name: security_schemes
+        path: /rest/api/3/issuesecurityschemes
+        retries: 3
+        pagination:
+            request: {strategy: cursor}
+            response: {records_path: issueSecuritySchemes}
+
+    # One page: the scheme, and its levels as the rows.
+    -   name: jira_security_levels
+        resource_name: security_levels
+        path: /rest/api/3/issuesecurityschemes/{scheme}
+        parent: {connector: jira_security_schemes, fields: {scheme: id}}
+        pagination: &jira_levels
+            request: {strategy: cursor}
+            response: {records_path: levels}
+
+    -   name: jira_level_members
+        resource_name: level_members
+        path: /rest/api/3/issuesecurityschemes/{scheme}/members
+        params: {issueSecurityLevelId: "{level}"}
+        parent: {connector: jira_security_levels, fields: {scheme: scheme, level: id}}
+        pagination: *jira_page
+
+    -   name: jira_security_projects
+        resource_name: security_projects
+        path: /rest/api/3/issuesecurityschemes/project
+        retries: 3
+        pagination: *jira_page
+
+    -   name: jira_project_levels
+        resource_name: project_levels
+        path: /rest/api/3/issuesecurityschemes/{scheme}
+        parent: {connector: jira_security_projects, fields: {scheme: issueSecuritySchemeId, project: projectId}}
+        pagination: *jira_levels
+
+    -   name: source_records
+        kind: push
+
+    resource_connector:
+    -   {resource: source_records, connector: source_records}
+
+    connector_connection:
+    -   {connector: jira_users, conn_proxy: jira_source}
+    -   {connector: jira_projects, conn_proxy: jira_source}
+    -   {connector: jira_issues, conn_proxy: jira_source}
+    -   {connector: jira_comments, conn_proxy: jira_source}
+    -   {connector: jira_groups, conn_proxy: jira_source}
+    -   {connector: jira_application_roles, conn_proxy: jira_source}
+    -   {connector: jira_project_roles, conn_proxy: jira_source}
+    -   {connector: jira_permission_schemes, conn_proxy: jira_source}
+    -   {connector: jira_security_schemes, conn_proxy: jira_source}
+    -   {connector: jira_security_projects, conn_proxy: jira_source}

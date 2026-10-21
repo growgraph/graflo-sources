@@ -112,7 +112,9 @@ class GenericFacade:
             "kind": container.kind,
             "name": container.name,
             "visibility": container.visibility,
-            "members": [self.handle(emulator, m) for m in container.members],
+            "members": [
+                self.handle(emulator, m) for m in container.members_at(emulator.now())
+            ],
         }
 
     def message(self, emulator: Emulator, message: MessageView) -> dict[str, Any]:

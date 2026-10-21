@@ -19,6 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from .errors import EmulatorError, MalformedBody
 from .facades.base import Facade
 from .facades.generic import GenericFacade
+from .facades.jira import JiraFacade
 from .facades.slack import SlackFacade
 from .signing import SIGNATURE_HEADER, TIMESTAMP_HEADER
 from .state import Deliverer, Emulator, Faults, iso
@@ -68,7 +69,7 @@ class AppRegistration(BaseModel):
 
 def default_facades() -> list[Facade]:
     """The façades the emulator serves by default."""
-    return [GenericFacade(), SlackFacade()]
+    return [GenericFacade(), SlackFacade(), JiraFacade()]
 
 
 def _oauth_error(error: EmulatorError) -> JSONResponse:

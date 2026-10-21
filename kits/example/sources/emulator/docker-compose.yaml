@@ -3,15 +3,15 @@
 #   docker compose -f sources/emulator/docker-compose.yaml up -d --build
 #   curl -H "Authorization: Bearer emu-ada" http://localhost:8790/generic/v1/people
 services:
-  emulator:
-    build:
-      context: ../../../..
-      dockerfile: Dockerfile
-    image: graflo-sources-emulator:dev
-    ports:
-      - "${EMULATOR_PORT:-8790}:8790"
-    healthcheck:
-      test: ["CMD-SHELL", "python -c \"import urllib.request;urllib.request.urlopen('http://localhost:8790/_emu/health')\""]
-      interval: 5s
-      timeout: 3s
-      retries: 10
+    emulator:
+        build:
+            context: ../../../..
+            dockerfile: Dockerfile
+        image: graflo-sources-emulator:dev
+        ports:
+        -   "${EMULATOR_PORT:-8790}:8790"
+        healthcheck:
+            test: ["CMD-SHELL", "python -c \"import urllib.request;urllib.request.urlopen('http://localhost:8790/_emu/health')\""]
+            interval: 5s
+            timeout: 3s
+            retries: 10

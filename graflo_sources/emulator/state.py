@@ -104,6 +104,8 @@ class MessageView(_Model):
     created_at: datetime
     updated_at: datetime
     thread: str | None = None
+    broadcast: bool = False
+    subtype: str | None = None
 
 
 class RecordedWrite(_Model):
@@ -356,10 +358,12 @@ class Emulator:
     # --- the permission world -------------------------------------------------
 
     def can_see(self, token: Token, container: Container) -> bool:
-        """Whether *token*'s holder may read *container*."""
-        if container.visibility == "public":
+        """Whether *token*'s holder may read *container*: a public one, or one
+        they are a member of now."""
+        now = self.now()
+        if not container.private_at(now):
             return True
-        return token.person is not None and token.person in container.members
+        return token.person is not None and token.person in container.members_at(now)
 
     def visible_containers(self, token: Token) -> list[Container]:
         """The containers *token* may read, in world order."""
@@ -367,6 +371,8 @@ class Emulator:
 
     def _view(self, message: Message, now: datetime) -> MessageView | None:
         if message.at > now:
+            return None
+        if message.deleted_at is not None and message.deleted_at <= now:
             return None
         text, updated = message.text, message.at
         for edit in message.edits:
@@ -380,6 +386,7 @@ class Emulator:
             created_at=message.at,
             updated_at=updated,
             thread=message.thread,
+            broadcast=message.broadcast,
         )
 
     def messages(self) -> list[MessageView]:

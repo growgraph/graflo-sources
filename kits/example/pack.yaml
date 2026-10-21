@@ -6,18 +6,18 @@ id: example
 title: Example kit (generic façade)
 version: "0.1.0"
 description: >-
-  People, containers and messages from the emulator's generic façade. Messages
-  are text units: each lands in the lake and becomes one SourceRecord.
+    People, containers and messages from the emulator's generic façade. Messages
+    are text units: each lands in the lake and becomes one SourceRecord.
 tags: [kit, example]
 
 manifests:
-  - key: example
+-   key: example
     path: manifests/example.manifest.yaml
     version: "0.1.0"
     label: Example source
 
 sources:
-  - key: emulator
+-   key: emulator
     kind: http
     compose_file: sources/emulator/docker-compose.yaml
     ready: {http: "http://localhost:8790/_emu/health"}
@@ -25,6 +25,6 @@ sources:
 connections: connections/presets.yaml
 
 project:
-  name: example
-  description: Example kit over the generic emulator façade
-  include: [example]
+    name: example
+    description: Example kit over the generic emulator façade
+    include: [example]

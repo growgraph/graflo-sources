@@ -2,11 +2,13 @@
 version: "1"
 provider: slack
 
-# Landed record ids per resource. A message is named by its channel and ts.
+# Landed record ids per resource. A message is named by its conversation and ts.
 records:
     users: {id: [id]}
     channels: {id: [id]}
     channel_members: {id: [channel, value]}
+    usergroups: {id: [id]}
+    usergroup_members: {id: [usergroup, value]}
     history: {id: [channel, ts]}
     replies: {id: [channel, ts]}
 
@@ -17,7 +19,10 @@ people:
     key: profile.email
 
 # A thread's parent comes back from history and, every time, from replies; it
-# is a unit of history only.
+# is a unit of history only; a reply also sent to the channel comes back from
+# both and is one unit. Slack's own messages (joins, leaves, renames,
+# conversions, archiving, pins) are no text; other subtypes (bot messages, file
+# shares, /me, thread broadcasts) are. Each unit's container is its conversation.
 units:
 -   name: message
     resource: history
@@ -26,12 +31,32 @@ units:
     written_at: ts
     written_at_format: epoch
     author: user
-    access_zone:
-    -   {kind: channel, field: channel}
+    container: {channel_id: channel}
     thread: [channel, thread_ts]
     format: plain
     permalink: "{base_url}/archives/{channel}/p{ts|digits}"
     metadata: [channel, thread_ts]
+    skip_if: &system
+        subtype:
+        -   channel_join
+        -   channel_leave
+        -   channel_topic
+        -   channel_purpose
+        -   channel_name
+        -   channel_archive
+        -   channel_unarchive
+        -   channel_convert_to_private
+        -   channel_convert_to_public
+        -   group_join
+        -   group_leave
+        -   group_topic
+        -   group_purpose
+        -   group_name
+        -   group_archive
+        -   group_unarchive
+        -   pinned_item
+        -   unpinned_item
+        -   message_deleted
 
 -   name: reply
     resource: replies
@@ -40,10 +65,10 @@ units:
     written_at: ts
     written_at_format: epoch
     author: user
-    access_zone:
-    -   {kind: channel, field: channel}
+    container: {channel_id: channel}
     thread: [channel, thread_ts]
     format: plain
     permalink: "{base_url}/archives/{channel}/p{ts|digits}?thread_ts={thread_ts}&cid={channel}"
     metadata: [channel, thread_ts]
     skip_when_same: [ts, thread_ts]
+    skip_if: *system

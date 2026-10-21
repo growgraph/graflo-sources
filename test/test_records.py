@@ -1,4 +1,4 @@
-"""SourceRecord records from landed records: zones, list paths, skips."""
+"""SourceRecord records from landed records: containers, list paths, joins, skips."""
 
 from __future__ import annotations
 
@@ -8,52 +8,17 @@ from datetime import UTC, datetime
 from typing import Any
 
 import pytest
+from pydantic import ValidationError
 
+from graflo_sources import records
+from graflo_sources.episodes import IntegrityError, build_episodes, read_text
 from graflo_sources.lake import MemoryLake
 from graflo_sources.lander import LandedRecord, canonical_bytes, lake_key
-from graflo_sources.paths import resolve_pointer
-from graflo_sources.records import (
-    base_zone_key,
-    build_source_records,
-    composite_zone_key,
-    text_hash,
-)
+from graflo_sources.paths import render_template, resolve_pointer
+from graflo_sources.records import build_source_records, text_hash
 from graflo_sources.texts import TextsConfig
 
 AT = datetime(2026, 3, 2, 9, 0, tzinfo=UTC)
-
-
-def reference_zone_id(key: str) -> int:
-    """The first 53 bits of SHA-256 over the key: the zone id the library expects from core."""
-    return int.from_bytes(hashlib.sha256(key.encode()).digest()[:8], "big") >> 11
-
-
-@pytest.mark.parametrize(
-    ("key", "zone_id"),
-    [
-        ("gf-zone/1|slack|T0123ABCD|channel|C024BE91L", 355191336251936),
-        ("gf-zone/1|jira|7f3c2a10-acme|project-browse|10001", 2152054361761790),
-        ("gf-zone/1|jira|7f3c2a10-acme|security-level|10100", 5191116537116375),
-        ("gf-zone/1|and|2152054361761790,5191116537116375", 7396338283029169),
-    ],
-)
-def test_zone_keys_meet_the_published_test_vectors(key: str, zone_id: int) -> None:
-    assert reference_zone_id(key) == zone_id
-
-
-def test_base_and_composite_keys_are_canonical() -> None:
-    project = base_zone_key("jira", "7f3c2a10-acme", "project-browse", "10001")
-    level = base_zone_key("jira", "7f3c2a10-acme", "security-level", "10100")
-    assert project == "gf-zone/1|jira|7f3c2a10-acme|project-browse|10001"
-    composite = composite_zone_key([level, project, level], reference_zone_id)
-    assert composite == "gf-zone/1|and|2152054361761790,5191116537116375"
-    assert reference_zone_id(composite) == 7396338283029169
-
-
-@pytest.mark.parametrize("bad", ["", "a|b"])
-def test_a_zone_key_part_cannot_be_empty_or_carry_the_separator(bad: str) -> None:
-    with pytest.raises(ValueError):
-        base_zone_key("jira", "site", "project-browse", bad)
 
 
 TRACKER = TextsConfig.model_validate(
@@ -69,10 +34,10 @@ TRACKER = TextsConfig.model_validate(
                 "unit_id": ["key", "id"],
                 "written_at": "created",
                 "author": "author.id",
-                "access_zone": [
-                    {"kind": "project-browse", "field": "fields.project.id"},
-                    {"kind": "security-level", "field": "fields.security.id"},
-                ],
+                "container": {
+                    "project_id": "fields.project.id",
+                    "security_level_id": "fields.security.id",
+                },
                 "thread": ["key"],
             }
         ],
@@ -121,6 +86,7 @@ def _landed(lake: MemoryLake, record: dict) -> LandedRecord:
         lake_key=key,
         record_hash=digest,
         retrieved_at=AT,
+        run_at=AT,
         written=True,
     )
 
@@ -128,7 +94,7 @@ def _landed(lake: MemoryLake, record: dict) -> LandedRecord:
 def test_a_list_path_gives_one_unit_per_item_with_a_pointer_to_its_text() -> None:
     lake = MemoryLake()
     landed = _landed(lake, ISSUE)
-    result = build_source_records([landed], TRACKER, lake, zone_id=reference_zone_id)
+    result = build_source_records([landed], TRACKER, lake)
     ids = [r.source_record_id for r in result.records]
     assert ids == ["tracker:OPS-112:1", "tracker:OPS-112:3"]
     third = result.records[1]
@@ -137,31 +103,31 @@ def test_a_list_path_gives_one_unit_per_item_with_a_pointer_to_its_text() -> Non
     assert third.content_hash == text_hash("Fixed.")
     assert third.author_id == "a2"
     assert third.thread_id == "tracker:OPS-112"
-    assert third.zone_requires == [
-        "gf-zone/1|tracker|site-1|project-browse|10001",
-        "gf-zone/1|tracker|site-1|security-level|10100",
-    ]
-    assert third.zone_key is not None and third.zone_key.startswith("gf-zone/1|and|")
+    assert third.container == {"project_id": "10001", "security_level_id": "10100"}
     (skipped,) = result.skipped
     assert skipped.reason == "empty text"
 
 
-def test_a_composite_zone_without_a_zone_id_function_is_left_open() -> None:
-    lake = MemoryLake()
-    result = build_source_records([_landed(lake, ISSUE)], TRACKER, lake)
-    assert all(r.zone_key is None and len(r.zone_requires) == 2 for r in result.records)
-
-
-def test_a_unit_missing_a_zone_field_is_skipped_never_emitted() -> None:
+def test_a_unit_missing_a_required_container_id_is_skipped_never_emitted() -> None:
     lake = MemoryLake()
     issue = copy.deepcopy(ISSUE)
     issue["fields"]["security"] = None
-    result = build_source_records(
-        [_landed(lake, issue)], TRACKER, lake, zone_id=reference_zone_id
-    )
+    result = build_source_records([_landed(lake, issue)], TRACKER, lake)
     assert result.records == []
     assert {s.reason for s in result.skipped} >= {
-        "no scalar value at 'fields.security.id'"
+        "no container security_level_id at fields.security.id"
+    }
+
+
+@pytest.mark.parametrize("bad", ["", " 10001", "10001 ", "-", True, {"id": 1}])
+def test_a_container_id_that_is_no_clean_native_id_skips_the_unit(bad: Any) -> None:
+    lake = MemoryLake()
+    issue = copy.deepcopy(ISSUE)
+    issue["fields"]["project"]["id"] = bad
+    result = build_source_records([_landed(lake, issue)], TRACKER, lake)
+    assert result.records == []
+    assert "no container project_id at fields.project.id" in {
+        s.reason for s in result.skipped
     }
 
 
@@ -169,3 +135,414 @@ def test_records_of_resources_without_text_units_are_ignored() -> None:
     lake = MemoryLake()
     landed = _landed(lake, ISSUE).model_copy(update={"resource": "projects"})
     assert build_source_records([landed], TRACKER, lake).records == []
+
+
+TICKETS = TextsConfig.model_validate(
+    {
+        "provider": "tracker",
+        "records": {"issues": {"id": ["key"]}},
+        "units": [
+            {
+                "name": "description",
+                "resource": "issues",
+                "text": "fields.description",
+                "unit_id": ["key"],
+                "written_at": "fields.created",
+                "author": "fields.reporter",
+                "container": {"project_id": "fields.project"},
+                "format": "html",
+                "split": "headings",
+            },
+            {
+                "name": "summary",
+                "resource": "issues",
+                "text": "fields.notes",
+                "unit_id": ["key", "fields.project"],
+                "written_at": "fields.created",
+                "author": "fields.reporter",
+                "container": {"project_id": "fields.project"},
+                "format": "markdown",
+            },
+        ],
+    }
+)
+
+TICKET: dict[str, Any] = {
+    "key": "OPS-7",
+    "fields": {
+        "project": "10001",
+        "created": "2026-03-02T08:00:00.000+0000",
+        "reporter": "a1",
+        "description": "<p>Seen at night.</p><h2>Symptom</h2><p>It stops &amp; restarts.</p>"
+        "<h2>Next</h2><p>Check the sensor.</p>",
+        "notes": "**Urgent**: see [the log](https://example.com).",
+    },
+}
+
+
+def test_an_html_unit_split_at_headings_lands_each_section_as_its_own_text() -> None:
+    lake = MemoryLake()
+    landed = _landed(lake, TICKET)
+    raw = lake.get(landed.lake_key)
+    result = build_source_records([landed], TICKETS, lake)
+    assert result.skipped == []
+    sections = {
+        r.source_record_id: r for r in result.records if r.unit == "description"
+    }
+    assert list(sections) == [
+        "tracker:OPS-7#_top",
+        "tracker:OPS-7#symptom",
+        "tracker:OPS-7#next",
+    ]
+    second = sections["tracker:OPS-7#symptom"]
+    text = "Symptom\n\nIt stops & restarts."
+    assert second.lake_pointer == ""
+    assert second.media_type == "text/plain"
+    assert second.content_hash == text_hash(text)
+    assert lake.get(second.lake_key) == text.encode("utf-8")
+    directory = landed.lake_key.rsplit("/", 1)[0]
+    assert second.lake_key.startswith(
+        f"{directory}/units/description/tracker:OPS-7/symptom/"
+    )
+    assert second.lake_key.endswith(".txt")
+    assert second.thread_id == "tracker:OPS-7"
+    assert lake.get(landed.lake_key) == raw  # the landed record is untouched
+    assert [read_text(lake, r) for r in sections.values()] == [
+        "Seen at night.",
+        text,
+        "Next\n\nCheck the sensor.",
+    ]
+
+
+def test_a_markdown_unit_without_split_keeps_its_unit_id() -> None:
+    lake = MemoryLake()
+    result = build_source_records([_landed(lake, TICKET)], TICKETS, lake)
+    (notes,) = [r for r in result.records if r.unit == "summary"]
+    assert notes.source_record_id == "tracker:OPS-7:10001"
+    assert read_text(lake, notes) == "Urgent: see the log."
+    assert "/units/summary/tracker:OPS-7:10001/0/" in notes.lake_key
+
+
+def test_rendered_units_of_an_unchanged_body_land_on_the_same_keys() -> None:
+    lake = MemoryLake()
+    landed = _landed(lake, TICKET)
+    first = build_source_records([landed], TICKETS, lake).records
+    held = dict(lake.objects)
+    again = build_source_records([landed], TICKETS, lake).records
+    assert again == first and lake.objects == held
+
+    edited = copy.deepcopy(TICKET)
+    edited["fields"]["description"] = TICKET["fields"]["description"].replace(
+        "the sensor", "the sensor cable"
+    )
+    later = build_source_records([_landed(lake, edited)], TICKETS, lake).records
+    changed = {r.source_record_id for r in later} - {
+        r.source_record_id for r in first if r in later
+    }
+    assert changed == {"tracker:OPS-7#next"}
+
+
+def test_a_rendered_text_that_does_not_match_its_hash_fails_integrity() -> None:
+    lake = MemoryLake()
+    records = build_source_records([_landed(lake, TICKET)], TICKETS, lake).records
+    target = records[0]
+    lake.objects[target.lake_key] = b"tampered"
+    with pytest.raises(IntegrityError):
+        read_text(lake, target)
+
+
+JOINED = TextsConfig.model_validate(
+    {
+        "provider": "tracker",
+        "records": {"issues": {"id": ["id"]}, "comments": {"id": ["issue", "id"]}},
+        "units": [
+            {
+                "name": "description",
+                "resource": "issues",
+                "text": "body",
+                "unit_id": ["id"],
+                "written_at": "updated",
+                "author": "reporter",
+                "container": {
+                    "project_id": "project",
+                    "security_level_id": {
+                        "path": "security.id",
+                        "none_without": "security",
+                    },
+                },
+                "skip_if": {"subtype": ["moved"]},
+            },
+            {
+                "name": "comment",
+                "resource": "comments",
+                "text": "body",
+                "unit_id": ["issue", "id"],
+                "written_at": "created",
+                "author": "author",
+                "thread": ["issue"],
+                "join": [
+                    {"resource": "issues", "by": "issue"},
+                    {
+                        "name": "role",
+                        "resource": "roles",
+                        "by": "visibility.value",
+                        "match": "name",
+                        "when": {"visibility.type": "role"},
+                    },
+                ],
+                "container": {
+                    "project_id": "project",
+                    "security_level_id": {
+                        "path": "security.id",
+                        "none_without": "security",
+                    },
+                    "visibility_type": {
+                        "path": "visibility.type",
+                        "none_without": "visibility",
+                        "none_when": "unset",
+                    },
+                    "visibility_id": {
+                        "path": ["role.id", "visibility.identifier"],
+                        "none_without": "visibility",
+                        "none_when": "unset",
+                    },
+                },
+            },
+        ],
+    }
+)
+
+
+def _row(
+    lake: MemoryLake, resource: str, rid: str, record: dict[str, Any]
+) -> LandedRecord:
+    data = canonical_bytes(record)
+    digest = hashlib.sha256(data).hexdigest()
+    key = lake.put(lake_key("site-1", "tracker", resource, rid, digest), data)
+    return LandedRecord(
+        installation="site-1",
+        kit="tracker",
+        resource=resource,
+        connector=resource,
+        record_id=rid,
+        lake_key=key,
+        record_hash=digest,
+        retrieved_at=AT,
+        run_at=AT,
+        written=True,
+    )
+
+
+def test_restricted_units_are_emitted_with_their_native_container() -> None:
+    lake = MemoryLake()
+    issue = {
+        "id": "1",
+        "body": "Open.",
+        "updated": "t",
+        "reporter": "a",
+        "project": "P",
+        "security": None,
+    }
+    secured = {**issue, "id": "2", "body": "Secret.", "security": {"id": "100"}}
+    system = {**issue, "id": "3", "subtype": "moved"}
+    comment = {
+        "issue": "1",
+        "id": "9",
+        "body": "Fine.",
+        "created": "t",
+        "author": "a",
+        "project": "P",
+    }
+    by_role = {"type": "role", "value": "Admins", "identifier": "Admins"}
+    by_group = {"type": "group", "value": "leads", "identifier": "g-77"}
+    landed = [
+        _row(lake, "issues", "1", issue),
+        _row(lake, "issues", "2", secured),
+        _row(lake, "issues", "3", system),
+        _row(lake, "roles", "P:7", {"id": 7, "name": "Admins"}),
+        _row(lake, "comments", "1:9", comment),
+        _row(lake, "comments", "1:10", {**comment, "id": "10", "visibility": by_role}),
+        _row(lake, "comments", "1:11", {**comment, "id": "11", "visibility": by_group}),
+        _row(lake, "comments", "2:12", {**comment, "issue": "2", "id": "12"}),
+        _row(lake, "comments", "4:13", {**comment, "issue": "4", "id": "13"}),
+        _row(
+            lake,
+            "comments",
+            "1:14",
+            {**comment, "id": "14", "visibility": {**by_role, "value": "Gone"}},
+        ),
+        _row(
+            lake,
+            "comments",
+            "1:15",
+            {**comment, "id": "15", "visibility": {"type": "group", "value": "x"}},
+        ),
+    ]
+    result = build_source_records(landed, JOINED, lake)
+    none = {"visibility_type": "", "visibility_id": ""}
+    assert {r.source_record_id: r.container for r in result.records} == {
+        "tracker:1": {"project_id": "P", "security_level_id": ""},
+        "tracker:2": {"project_id": "P", "security_level_id": "100"},
+        "tracker:1:9": {"project_id": "P", "security_level_id": "", **none},
+        "tracker:1:10": {
+            "project_id": "P",
+            "security_level_id": "",
+            "visibility_type": "role",
+            "visibility_id": "7",  # the role's id, found by its name
+        },
+        "tracker:1:11": {
+            "project_id": "P",
+            "security_level_id": "",
+            "visibility_type": "group",
+            "visibility_id": "g-77",
+        },
+        # the joined issue's level
+        "tracker:2:12": {"project_id": "P", "security_level_id": "100", **none},
+    }
+    assert sorted(s.reason for s in result.skipped) == [
+        "excluded: subtype is 'moved'",
+        "no container visibility_id at role.id or visibility.identifier",
+        "no issues record '4' to join",
+        "no roles record 'Gone' to join",
+    ]
+
+
+def test_a_permalink_filter_keeps_digits_and_an_unknown_one_is_refused() -> None:
+    assert render_template("p{ts|digits}", {"ts": "1792141200.000123"}) == (
+        "p1792141200000123"
+    )
+    with pytest.raises(ValidationError, match="unknown permalink filters"):
+        TextsConfig.model_validate(
+            {
+                "provider": "chat",
+                "units": [
+                    {
+                        "name": "m",
+                        "resource": "messages",
+                        "text": "text",
+                        "unit_id": ["id"],
+                        "written_at": "ts",
+                        "author": "user",
+                        "container": {"channel_id": "channel"},
+                        "permalink": "{base_url}/{ts|upper}",
+                    }
+                ],
+            }
+        )
+
+
+def test_epoch_times_become_iso_and_a_bad_one_skips_the_unit() -> None:
+    texts = TextsConfig.model_validate(
+        {
+            "provider": "chat",
+            "units": [
+                {
+                    "name": "m",
+                    "resource": "messages",
+                    "text": "text",
+                    "unit_id": ["channel", "ts"],
+                    "written_at": "ts",
+                    "written_at_format": "epoch",
+                    "author": "user",
+                    "container": {"channel_id": "channel"},
+                    "skip_when_same": ["ts", "thread_ts"],
+                }
+            ],
+        }
+    )
+    lake = MemoryLake()
+    message = {"channel": "C1", "ts": "1792141200.5", "user": "U1", "text": "Hi."}
+    parent = {**message, "ts": "1792141100.000000", "thread_ts": "1792141100.000000"}
+    broken = {**message, "ts": "yesterday"}
+    landed = [
+        _row(lake, "messages", f"C1:{m['ts']}", m) for m in (message, parent, broken)
+    ]
+    result = build_source_records(landed, texts, lake)
+    assert [r.written_at for r in result.records] == ["2026-10-16T09:00:00.500000Z"]
+    assert [r.container for r in result.records] == [{"channel_id": "C1"}]
+    assert [s.reason for s in result.skipped] == ["not an epoch time: 'yesterday'"]
+
+
+def test_a_text_that_fails_to_render_skips_its_unit_only(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    real = records.blocks
+
+    def fragile(text: str, fmt: Any) -> Any:
+        if "Urgent" in text:
+            raise RecursionError("too deep")
+        return real(text, fmt)
+
+    monkeypatch.setattr(records, "blocks", fragile)
+    lake = MemoryLake()
+    result = build_source_records([_landed(lake, TICKET)], TICKETS, lake)
+    assert {r.unit for r in result.records} == {"description"}
+    (skipped,) = result.skipped
+    assert skipped.unit == "summary"
+    assert skipped.reason == "cannot render markdown: RecursionError: too deep"
+
+
+def test_episode_context_is_drawn_from_the_same_container_only() -> None:
+    lake = MemoryLake()
+    issue = {
+        "id": "1",
+        "body": "Open.",
+        "updated": "t0",
+        "reporter": "a",
+        "project": "P",
+        "security": None,
+    }
+    comment = {"issue": "1", "body": "Fine.", "author": "a", "project": "P"}
+    restricted = {"type": "group", "value": "leads", "identifier": "g-77"}
+    landed = [
+        _row(lake, "issues", "1", issue),
+        _row(lake, "comments", "1:9", {**comment, "id": "9", "created": "t1"}),
+        _row(
+            lake,
+            "comments",
+            "1:10",
+            {**comment, "id": "10", "created": "t2", "visibility": restricted},
+        ),
+        _row(lake, "comments", "1:11", {**comment, "id": "11", "created": "t3"}),
+    ]
+    built = build_source_records(landed, JOINED, lake).records
+    episodes = {e.source_id: e for e in build_episodes(built, lake, context_window=5)}
+    assert [c.source_id for c in episodes["tracker:1:11"].context] == ["tracker:1:9"]
+    assert episodes["tracker:1:10"].context == []
+    assert episodes["tracker:1:10"].metadata["container.visibility_id"] == "g-77"
+
+
+def test_an_absent_restriction_skips_and_a_null_one_is_none() -> None:
+    lake = MemoryLake()
+    base = {"body": "Open.", "updated": "t", "reporter": "a", "project": "P"}
+    landed = [
+        _row(lake, "issues", "1", {**base, "id": "1", "security": None}),
+        _row(lake, "issues", "2", {**base, "id": "2"}),  # the field was not read
+    ]
+    result = build_source_records(landed, JOINED, lake)
+    assert [(r.source_record_id, r.container) for r in result.records] == [
+        ("tracker:1", {"project_id": "P", "security_level_id": ""})
+    ]
+    assert [s.reason for s in result.skipped] == [
+        "no security to read container security_level_id by"
+    ]
+
+
+def test_the_latest_version_of_a_unit_wins_with_its_container() -> None:
+    lake = MemoryLake()
+    issue = {
+        "id": "1",
+        "body": "Open.",
+        "updated": "t",
+        "reporter": "a",
+        "security": None,
+    }
+    later = AT.replace(hour=10)
+    first = _row(lake, "issues", "1", {**issue, "project": "P"})
+    moved = _row(lake, "issues", "1", {**issue, "project": "Q"}).model_copy(
+        update={"retrieved_at": later, "run_at": later}
+    )
+    for order in ([first, moved], [moved, first]):
+        (record,) = build_source_records(order, JOINED, lake).records
+        assert record.container["project_id"] == "Q"
+        assert record.retrieved_at == later

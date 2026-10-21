@@ -1,0 +1,32 @@
+# The Jira kit: projects, issues, comments and people from the Jira Cloud REST API v3.
+pack_format: "1.0"
+
+id: jira
+title: Jira kit
+version: "0.1.0"
+description: >-
+    Projects, issues and their links, comments and people. Each person is an
+    Agent keyed by email; each issue description section and each comment
+    lands in the lake and becomes one SourceRecord under its project, security
+    level and visibility, never a vertex. Jira's access data (groups, products,
+    roles, grants, security levels) is ingested as Jira states it.
+tags: [kit, jira, issues]
+
+manifests:
+-   key: jira
+    path: manifests/jira.manifest.yaml
+    version: "0.1.0"
+    label: Jira
+
+sources:
+-   key: emulator
+    kind: http
+    compose_file: sources/emulator/docker-compose.yaml
+    ready: {http: "http://localhost:8790/_emu/health"}
+
+connections: connections/presets.yaml
+
+project:
+    name: jira
+    description: Jira projects, issues and comments
+    include: [jira]

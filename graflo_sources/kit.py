@@ -10,12 +10,10 @@ from graflo.architecture.contract.bindings import APIConnector
 from graflo.architecture.contract.manifest import GraphManifest
 from pydantic import BaseModel, ConfigDict, Field
 
-from .access import AccessConfig, load_access
 from .texts import TextsConfig, load_texts
 
 PACK_FORMAT = "1.0"
 TEXTS_FILE = "texts.yaml"
-ACCESS_FILE = "access.yaml"
 
 _SECRET_KEY_SUFFIXES = ("password", "secret", "token", "api_key", "secret_access_key")
 
@@ -75,7 +73,6 @@ class Kit(BaseModel):
         pack: Its ``pack.yaml``.
         manifests: Raw manifest mappings by pack key.
         texts: Its ``texts.yaml``.
-        access: Its ``access.yaml``; ``None`` when the kit compiles no access.
     """
 
     model_config = ConfigDict(arbitrary_types_allowed=True)
@@ -84,7 +81,6 @@ class Kit(BaseModel):
     pack: PackInfo
     manifests: dict[str, dict[str, Any]]
     texts: TextsConfig
-    access: AccessConfig | None = None
 
     @property
     def name(self) -> str:
@@ -93,7 +89,7 @@ class Kit(BaseModel):
 
     @property
     def provider(self) -> str:
-        """The provider prefix of its unit ids and zone keys."""
+        """The provider prefix of its unit ids."""
         return self.texts.provider
 
     def manifest(self, key: str | None = None) -> GraphManifest:
@@ -128,8 +124,7 @@ def load_kit(root: str | Path) -> Kit:
     Raises:
         KitError: ``pack.yaml``, a listed manifest or ``texts.yaml`` is missing
             or malformed.
-        pydantic.ValidationError: ``texts.yaml`` or ``access.yaml`` does not
-            validate.
+        pydantic.ValidationError: ``texts.yaml`` does not validate.
     """
     root = Path(root)
     descriptor = root / "pack.yaml"
@@ -150,14 +145,7 @@ def load_kit(root: str | Path) -> Kit:
     texts_path = root / TEXTS_FILE
     if not texts_path.is_file():
         raise KitError(f"no {TEXTS_FILE} in {root}")
-    access_path = root / ACCESS_FILE
-    return Kit(
-        root=root,
-        pack=pack,
-        manifests=manifests,
-        texts=load_texts(texts_path),
-        access=load_access(access_path) if access_path.is_file() else None,
-    )
+    return Kit(root=root, pack=pack, manifests=manifests, texts=load_texts(texts_path))
 
 
 def _secret_keys(value: Any, where: str) -> list[str]:
@@ -178,12 +166,38 @@ def _secret_keys(value: Any, where: str) -> list[str]:
     return found
 
 
+def _unconnected(bindings: Any) -> list[str]:
+    """API connectors with no connection: none of their own, nor through a parent."""
+    by_name = {
+        c.name: c for c in bindings.connectors if isinstance(c, APIConnector) and c.name
+    }
+    problems: list[str] = []
+    for connector in by_name.values():
+        current: APIConnector | None = connector
+        seen: set[str] = set()
+        while (
+            current is not None
+            and bindings.get_conn_proxy_for_connector(current) is None
+        ):
+            if current.parent is None or current.parent.connector in seen:
+                current = None
+                break
+            seen.add(current.parent.connector)
+            current = by_name.get(current.parent.connector)
+        if current is None:
+            problems.append(
+                f"API connector {connector.name!r} has no connector_connection"
+            )
+    return problems
+
+
 def check_kit(kit: Kit) -> list[str]:
     """Every problem *kit* has; empty when it is acceptable.
 
     Checks that each manifest initializes with strict references, that every
-    resource ``texts.yaml`` and ``access.yaml`` read has an API connector, that
-    mock sources exist and that no credential-shaped key carries a value.
+    API connector has a ``connector_connection`` (a child may take its
+    parent's), that every resource ``texts.yaml`` reads has an API connector, that mock sources exist and that no credential-shaped key
+    carries a value.
     """
     problems: list[str] = []
     resources: set[str] = set()
@@ -206,12 +220,22 @@ def check_kit(kit: Kit) -> list[str]:
         problems.extend(
             _secret_keys(kit.manifests[entry.key], f"manifest[{entry.key}]")
         )
+        problems.extend(
+            f"manifest {entry.key!r}: {problem}" for problem in _unconnected(bindings)
+        )
 
     for unit in kit.texts.units:
         if unit.resource not in landable:
             problems.append(
                 f"text unit {unit.name!r}: resource {unit.resource!r} has no API connector"
             )
+    for unit in kit.texts.units:
+        for join in unit.join:
+            if join.resource not in landable:
+                problems.append(
+                    f"text unit {unit.name!r}: join resource {join.resource!r} "
+                    "has no API connector"
+                )
     for resource in kit.texts.records:
         if resource not in resources:
             problems.append(f"records: resource {resource!r} is not declared")
@@ -219,12 +243,6 @@ def check_kit(kit: Kit) -> list[str]:
         problems.append(
             f"people: resource {kit.texts.people.resource!r} has no API connector"
         )
-    if kit.access is not None:
-        problems.extend(
-            f"access: resource {resource!r} has no API connector"
-            for resource in sorted(kit.access.resources() - landable)
-        )
-
     for source in kit.pack.sources:
         try:
             if not _inside(kit.root, source.compose_file).is_file():

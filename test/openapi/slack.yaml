@@ -15,6 +15,38 @@ paths:
                     content:
                         application/json:
                             schema: {$ref: '#/components/schemas/ChannelPage'}
+    /slack/api/users.conversations:
+        get:
+            externalDocs: {url: 'https://api.slack.com/methods/users.conversations'}
+            responses:
+                '200':
+                    content:
+                        application/json:
+                            schema: {$ref: '#/components/schemas/ChannelPage'}
+    /slack/api/conversations.info:
+        get:
+            externalDocs: {url: 'https://api.slack.com/methods/conversations.info'}
+            responses:
+                '200':
+                    content:
+                        application/json:
+                            schema: {$ref: '#/components/schemas/ChannelInfo'}
+    /slack/api/usergroups.list:
+        get:
+            externalDocs: {url: 'https://api.slack.com/methods/usergroups.list'}
+            responses:
+                '200':
+                    content:
+                        application/json:
+                            schema: {$ref: '#/components/schemas/UserGroupList'}
+    /slack/api/usergroups.users.list:
+        get:
+            externalDocs: {url: 'https://api.slack.com/methods/usergroups.users.list'}
+            responses:
+                '200':
+                    content:
+                        application/json:
+                            schema: {$ref: '#/components/schemas/UserGroupUsers'}
     /slack/api/conversations.history:
         get:
             externalDocs: {url: 'https://api.slack.com/methods/conversations.history'}
@@ -84,27 +116,74 @@ components:
             properties:
                 next_cursor: {type: string}
         Channel:
+            description: A conversation object; a DM carries `user` and no `name`.
             type: object
-            required: [id, name, is_channel, is_group, is_im, is_mpim, is_private, is_archived, is_member, created, num_members]
+            required: [id, is_channel, is_group, is_im, is_mpim, is_private, is_archived, is_general, is_member, context_team_id, created]
             additionalProperties: false
             properties:
                 id: {type: string}
                 name: {type: string}
+                user: {type: string}
+                is_user_deleted: {type: boolean}
                 is_channel: {type: boolean}
                 is_group: {type: boolean}
                 is_im: {type: boolean}
                 is_mpim: {type: boolean}
                 is_private: {type: boolean}
                 is_archived: {type: boolean}
+                is_general: {type: boolean}
                 is_member: {type: boolean}
+                context_team_id: {type: string}
                 created: {type: integer}
                 num_members: {type: integer}
+        ChannelInfo:
+            type: object
+            required: [ok, channel]
+            additionalProperties: false
+            properties:
+                ok: {type: boolean, enum: [true]}
+                channel: {$ref: '#/components/schemas/Channel'}
+        UserGroup:
+            type: object
+            required: [id, team_id, is_usergroup, name, handle, prefs]
+            additionalProperties: false
+            properties:
+                id: {type: string}
+                team_id: {type: string}
+                is_usergroup: {type: boolean}
+                name: {type: string}
+                description: {type: string}
+                handle: {type: string}
+                date_create: {type: integer}
+                prefs:
+                    type: object
+                    additionalProperties: false
+                    properties:
+                        channels: {type: array, items: {type: string}}
+                        groups: {type: array, items: {type: string}}
+                user_count: {type: integer}
+                users: {type: array, items: {type: string}}
+        UserGroupList:
+            type: object
+            required: [ok, usergroups]
+            additionalProperties: false
+            properties:
+                ok: {type: boolean, enum: [true]}
+                usergroups: {type: array, items: {$ref: '#/components/schemas/UserGroup'}}
+        UserGroupUsers:
+            type: object
+            required: [ok, users]
+            additionalProperties: false
+            properties:
+                ok: {type: boolean, enum: [true]}
+                users: {type: array, items: {type: string}}
         Message:
             type: object
             required: [type, user, text, ts]
             additionalProperties: false
             properties:
                 type: {type: string, enum: [message]}
+                subtype: {type: string}
                 user: {type: string}
                 text: {type: string}
                 ts: {type: string}
@@ -131,7 +210,7 @@ components:
                 email: {type: string}
         User:
             type: object
-            required: [id, team_id, name, real_name, deleted, is_bot, is_restricted, is_ultra_restricted, profile]
+            required: [id, team_id, name, real_name, deleted, is_admin, is_owner, is_primary_owner, is_bot, is_app_user, is_restricted, is_ultra_restricted, is_workflow_bot, is_invited_user, is_stranger, profile]
             additionalProperties: false
             properties:
                 id: {type: string}
@@ -139,9 +218,16 @@ components:
                 name: {type: string}
                 real_name: {type: string}
                 deleted: {type: boolean}
+                is_admin: {type: boolean}
+                is_owner: {type: boolean}
+                is_primary_owner: {type: boolean}
                 is_bot: {type: boolean}
+                is_app_user: {type: boolean}
                 is_restricted: {type: boolean}
                 is_ultra_restricted: {type: boolean}
+                is_workflow_bot: {type: boolean}
+                is_invited_user: {type: boolean}
+                is_stranger: {type: boolean}
                 profile: {$ref: '#/components/schemas/Profile'}
         ChannelPage:
             type: object

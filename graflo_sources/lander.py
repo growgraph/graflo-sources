@@ -8,6 +8,11 @@ written to the lake as canonical JSON under::
 
 A record that has not changed lands on the key it already has, so a re-pull
 writes nothing; an edited record lands beside its earlier versions.
+
+Every record of one run carries that run's time, ``run_at``, in the index, not
+in the lake. :func:`landed_document` hands a record to a kit manifest with it as
+``seen_at``: kits stamp membership edges and their containers with it, so an
+edge a later run no longer lands keeps an older ``seen_at`` than its container.
 """
 
 from __future__ import annotations
@@ -36,6 +41,9 @@ from .paths import get_path
 
 LAKE_PREFIX = "lake"
 HASH_CHARS = 16
+#: The field :func:`landed_document` adds: the landing run's time, ISO 8601 UTC.
+SEEN_AT = "seen_at"
+SEEN_AT_FORMAT = "%Y-%m-%dT%H:%M:%S.%fZ"
 
 
 class LandError(RuntimeError):
@@ -75,6 +83,8 @@ class LandedRecord(BaseModel):
         lake_key: Where it is in the lake.
         record_hash: SHA-256 of the landed bytes.
         retrieved_at: When it was read.
+        run_at: When the run that read it started; the same for every record
+            of one run.
         written: Whether this run wrote the key; ``False`` when it was already there.
         record: The record itself; not serialized.
     """
@@ -89,6 +99,7 @@ class LandedRecord(BaseModel):
     lake_key: str
     record_hash: str
     retrieved_at: datetime
+    run_at: datetime
     written: bool
     record: dict[str, Any] | None = Field(default=None, exclude=True)
 
@@ -97,6 +108,7 @@ class LandResult(BaseModel):
     """What one run landed.
 
     Attributes:
+        run_at: When the run started.
         records: Every record read, in read order.
         high_water: Per connector name, the watermark to resume from; only
             connectors with a watermark that yielded a row appear.
@@ -104,6 +116,7 @@ class LandResult(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
+    run_at: datetime
     records: list[LandedRecord] = Field(default_factory=list)
     high_water: dict[str, Any] = Field(default_factory=dict)
 
@@ -120,7 +133,8 @@ def canonical_bytes(record: Mapping[str, Any]) -> bytes:
     ).encode("utf-8")
 
 
-def _key_part(value: str) -> str:
+def key_part(value: str) -> str:
+    """*value* as one lake key segment, percent-encoded."""
     return quote(value, safe=":@-._~")
 
 
@@ -144,10 +158,10 @@ def lake_key(installation: str, kit: str, resource: str, rid: str, digest: str) 
     return "/".join(
         [
             LAKE_PREFIX,
-            _key_part(installation),
-            _key_part(kit),
-            _key_part(resource),
-            _key_part(rid),
+            key_part(installation),
+            key_part(kit),
+            key_part(resource),
+            key_part(rid),
             f"{digest[:HASH_CHARS]}.json",
         ]
     )
@@ -232,7 +246,7 @@ def land(
     now = clock or (lambda: datetime.now(UTC))
     wanted = set(resources) if resources is not None else None
     since = dict(since or {})
-    result = LandResult()
+    result = LandResult(run_at=now())
     manifest = kit.manifest(manifest_key)
     bindings = manifest.require_bindings()
     connectors = _api_connectors(manifest)
@@ -255,7 +269,15 @@ def land(
             for row in batch:
                 result.records.append(
                     _land_one(
-                        lake, kit, installation, resource, name, naming, row, now()
+                        lake,
+                        kit,
+                        installation,
+                        resource,
+                        name,
+                        naming,
+                        row,
+                        now(),
+                        result.run_at,
                     )
                 )
         mark = _newer(since.get(name), source.high_water)
@@ -293,6 +315,7 @@ def _land_one(
     naming: list[str],
     row: dict[str, Any],
     retrieved_at: datetime,
+    run_at: datetime,
 ) -> LandedRecord:
     data = canonical_bytes(row)
     digest = hashlib.sha256(data).hexdigest()
@@ -309,6 +332,7 @@ def _land_one(
         lake_key=key,
         record_hash=digest,
         retrieved_at=retrieved_at,
+        run_at=run_at,
         written=not existed,
         record=row,
     )
@@ -317,3 +341,21 @@ def _land_one(
 def read_record(lake: Lake, landed: LandedRecord) -> dict[str, Any]:
     """The landed record, read back from the lake."""
     return json.loads(lake.get(landed.lake_key))
+
+
+def seen_at(landed: LandedRecord) -> str:
+    """The landing run's time, as kits stamp it: ISO 8601 UTC with microseconds."""
+    return landed.run_at.astimezone(UTC).strftime(SEEN_AT_FORMAT)
+
+
+def landed_document(lake: Lake, landed: LandedRecord) -> dict[str, Any]:
+    """The landed record as a kit manifest casts it: read from the lake, plus
+    ``seen_at``, its landing run's time.
+
+    Raises:
+        LandError: The record already has a ``seen_at`` field.
+    """
+    record = read_record(lake, landed)
+    if SEEN_AT in record:
+        raise LandError(f"record {landed.record_id!r} already has a {SEEN_AT!r} field")
+    return {**record, SEEN_AT: seen_at(landed)}

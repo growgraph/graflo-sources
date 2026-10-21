@@ -2,7 +2,9 @@
 # team. Every name, address, ticket key and token here is invented fixture data.
 #
 # The people list is shared by every façade: a person's email is the same in
-# each tool, and `handles` holds their id per façade.
+# each tool, and `handles` holds their id per façade (a Jira accountId too); a
+# person without a handle for a façade has no account there. `slack` and `jira`
+# hold their account flags.
 installation:
     id: T0KESTREL
     name: Kestrel Pumps
@@ -13,33 +15,117 @@ people:
 -   key: ann
     name: Ann Becker
     email: ann.becker@kestrel-pumps.example
-    handles: {slack: U0ANNBECK}
+    handles: {slack: U0ANNBECK, jira: 5f2a1c0e9b3d4a0017a1b001}
+    slack: {role: primary_owner}
 -   key: ravi
     name: Ravi Menon
     email: ravi.menon@kestrel-pumps.example
-    handles: {slack: U0RAVIMEN}
+    handles: {slack: U0RAVIMEN, jira: 5f2a1c0e9b3d4a0017a1b002}
 -   key: mei
     name: Mei Tanaka
     email: mei.tanaka@kestrel-pumps.example
-    handles: {slack: U0MEITANA}
+    handles: {slack: U0MEITANA, jira: 5f2a1c0e9b3d4a0017a1b003}
 -   key: jonas
     name: Jonas Weber
     email: jonas.weber@kestrel-pumps.example
-    handles: {slack: U0JONASWB}
+    handles: {slack: U0JONASWB, jira: 5f2a1c0e9b3d4a0017a1b004}
+# A workspace admin: the role reads nothing she is not a member of.
 -   key: lena
     name: Lena Hoffmann
     email: lena.hoffmann@kestrel-pumps.example
-    handles: {slack: U0LENAHOF}
+    handles: {slack: U0LENAHOF, jira: 5f2a1c0e9b3d4a0017a1b005}
+    slack: {role: admin}
+# Left the company: deactivated in both tools; his messages and memberships stay.
+-   key: olaf
+    name: Olaf Brandt
+    email: olaf.brandt@kestrel-pumps.example
+    handles: {slack: U0OLAFBRA, jira: 5f2a1c0e9b3d4a0017a1b006}
+    slack: {deleted: true}
+    jira: {active: false}
+# A field contractor: a Slack guest in #support only.
+-   key: tomas
+    name: Tomás Ruiz
+    email: tomas.ruiz@fieldcrew.example
+    handles: {slack: U0TOMASRZ}
+    slack: {role: guest}
+# The customer's plant operator: a single-channel guest in #ext-brookmere.
+-   key: nora
+    name: Nora Lind
+    email: nora.lind@brookmere-water.example
+    handles: {slack: U0NORALIN}
+    slack: {role: single_channel_guest}
+# A bot user in #support.
+-   key: opsbot
+    name: Kestrel Ops
+    handles: {slack: U0KOPSBOT}
+    slack: {bot: true}
+# A Jira-only contractor whose profile hides the email.
+-   key: piotr
+    name: Piotr Nowak
+    email: piotr.nowak@kestrel-pumps.example
+    email_hidden: true
+    handles: {jira: 5f2a1c0e9b3d4a0017a1b007}
+# A Jira app account in the add-ons role of SUP.
+-   key: sync
+    name: Kestrel Sync
+    handles: {jira: '712020:5e0c2b9a-kestrel-sync'}
+    jira: {account_type: app, app_type: service}
 
 containers:
+-   id: C0GENERAL1
+    kind: channel
+    name: general
+    general: true
+    visibility: public
+    members: [ann, ravi, mei, jonas, lena]
 -   id: C0SUPPORT1
     kind: channel
     name: support
     visibility: public
-    members: [ann, ravi, mei, jonas, lena]
+    members: [ann, ravi, mei, jonas, lena, tomas, opsbot]
+# Jonas was in it for a day; having left, he reads none of it.
 -   id: C0INCP2001
     kind: channel
     name: incident-p200
+    visibility: private
+    members: [ann, ravi, mei]
+    events:
+    -   {at: '2026-10-14T09:00:00Z', person: jonas, action: join}
+    -   {at: '2026-10-15T17:00:00Z', person: jonas, action: leave}
+# Public: full members read it without joining.
+-   id: C0RELEASE1
+    kind: channel
+    name: releases
+    visibility: public
+    members: [mei, ravi]
+# Public until Ann made it private; now its members alone read its history.
+-   id: C0ESCALAT1
+    kind: channel
+    name: escalations
+    visibility: public
+    members: [ann, ravi, lena]
+    events:
+    -   {at: '2026-10-15T12:00:00Z', person: ann, action: convert_to_private}
+-   id: C0EXTBRK01
+    kind: channel
+    name: ext-brookmere
+    visibility: private
+    members: [ann, jonas, nora]
+-   id: C0P100OLD1
+    kind: channel
+    name: p100-legacy
+    visibility: public
+    members: [ann, ravi, olaf]
+    events:
+    -   {at: '2026-10-01T12:00:00Z', person: ann, action: archive}
+-   id: D0RAVIMEI1
+    kind: im
+    name: ravi-mei
+    visibility: private
+    members: [ravi, mei]
+-   id: G0ARMMPIM1
+    kind: mpim
+    name: mpdm-ann--ravi--mei-1
     visibility: private
     members: [ann, ravi, mei]
 
@@ -107,6 +193,21 @@ messages:
     edits:
     -   at: '2026-10-15T15:34:00Z'
         text: SUP-47 is a duplicate of SUP-42, closing it and linking the two.
+# A reply also sent to the channel: it is in the history and in the thread.
+-   id: S10
+    container: C0SUPPORT1
+    author: ravi
+    at: '2026-10-15T16:20:00Z'
+    thread: S5
+    broadcast: true
+    text: 'Berlin pump update: hotfix 3.0.2 is on and holding.'
+# Deleted a minute later: gone from the history.
+-   id: S11
+    container: C0SUPPORT1
+    author: jonas
+    at: '2026-10-15T11:05:00Z'
+    deleted_at: '2026-10-15T11:06:00Z'
+    text: Wrong channel, sorry.
 
 # --- #incident-p200 (private) ---------------------------------------------------
 -   id: I1
@@ -135,21 +236,318 @@ messages:
     at: '2026-10-15T16:10:00Z'
     text: Hotfix 3.0.2 is running on the Berlin pump, holding since this morning.
 
+# --- the other conversations ------------------------------------------------------
+-   id: L1
+    container: C0P100OLD1
+    author: olaf
+    at: '2026-09-30T15:00:00Z'
+    text: 'P-100 support ends this month; new tickets go to #support.'
+-   id: R1
+    container: C0RELEASE1
+    author: mei
+    at: '2026-10-15T09:00:00Z'
+    text: Release notes for Juniper (2026.10) are pinned here.
+-   id: E1
+    container: C0ESCALAT1
+    author: lena
+    at: '2026-10-15T08:00:00Z'
+    text: Brookmere asked for a call with engineering about the Berlin pump.
+-   id: E2
+    container: C0ESCALAT1
+    author: ann
+    at: '2026-10-15T13:00:00Z'
+    text: Credit approved for Brookmere, details in SUP-48.
+-   id: X1
+    container: C0EXTBRK01
+    author: nora
+    at: '2026-10-15T07:30:00Z'
+    text: Pump hall 2 is running again since this morning, thanks for the quick hotfix.
+-   id: D1
+    container: D0RAVIMEI1
+    author: ravi
+    at: '2026-10-15T18:00:00Z'
+    text: Can you double-check the debounce value before Juniper goes out?
+-   id: D2
+    container: D0RAVIMEI1
+    author: mei
+    at: '2026-10-15T18:05:00Z'
+    text: Checked, 40 ms in both builds.
+-   id: G1
+    container: G0ARMMPIM1
+    author: ann
+    at: '2026-10-16T08:30:00Z'
+    text: Quick sync before the Brookmere call at ten?
+
+# User groups are mention handles: being in one grants no channel.
+user_groups:
+-   id: S0SUPPORT1
+    handle: support-team
+    name: Support team
+    members: [ann, ravi, jonas, lena]
+    channels: [C0SUPPORT1]
+-   id: S0INCIDENT
+    handle: incident-responders
+    name: Incident responders
+    members: [ann, ravi, mei, lena]
+    channels: [C0INCP2001]
+
+# --- Jira -----------------------------------------------------------------------
+# Product access is jira-software, through jira-software-users. SUP is browsable
+# by any user with product access and by the add-ons role; SEC by its Security
+# role, whose actors are Ann and the security-team group. SUP's "Staff only"
+# level is for its Administrators and the support-leads group. Ann administers
+# Jira and holds every level and restriction the site uses, so her token reads
+# everything there is.
+groups:
+-   {id: 3f1c0d7e-5a2b-4c11-9e00-000000000001, name: jira-software-users, members: [ann, ravi, mei, jonas, lena, olaf, piotr]}
+-   {id: 3f1c0d7e-5a2b-4c11-9e00-000000000002, name: jira-admins, members: [ann]}
+-   {id: 3f1c0d7e-5a2b-4c11-9e00-000000000003, name: support-leads, members: [ann, ravi]}
+-   {id: 3f1c0d7e-5a2b-4c11-9e00-000000000004, name: security-team, members: [ravi, mei]}
+-   {id: 3f1c0d7e-5a2b-4c11-9e00-000000000005, name: support-agents, members: [jonas, lena, olaf]}
+
+application_roles:
+-   {key: jira-software, name: Jira Software, groups: [jira-software-users], default_groups: [jira-software-users]}
+
+global_permissions:
+    ADMINISTER: [jira-admins]
+    USER_PICKER: [jira-software-users]
+
+project_roles:
+-   {id: 10002, name: Administrators}
+-   {id: 10003, name: atlassian-addons-project-access}
+-   {id: 10100, name: Agents}
+-   {id: 10101, name: Security}
+
+permission_schemes:
+-   id: 10000
+    name: Default Permission Scheme
+    grants:
+    -   {id: 10100, permission: BROWSE_PROJECTS, holder: {type: applicationRole}}
+    -   {id: 10101, permission: BROWSE_PROJECTS, holder: {type: projectRole, parameter: '10003'}}
+    -   {id: 10102, permission: CREATE_ISSUES, holder: {type: applicationRole}}
+    -   {id: 10103, permission: ADD_COMMENTS, holder: {type: applicationRole}}
+    -   {id: 10104, permission: ADMINISTER_PROJECTS, holder: {type: projectRole, parameter: '10002'}}
+    -   {id: 10105, permission: SET_ISSUE_SECURITY, holder: {type: projectRole, parameter: '10002'}}
+-   id: 10001
+    name: SEC Permission Scheme
+    grants:
+    -   {id: 10200, permission: BROWSE_PROJECTS, holder: {type: projectRole, parameter: '10101'}}
+    -   {id: 10201, permission: CREATE_ISSUES, holder: {type: projectRole, parameter: '10101'}}
+    -   {id: 10202, permission: ADD_COMMENTS, holder: {type: projectRole, parameter: '10101'}}
+    -   {id: 10203, permission: ADMINISTER_PROJECTS, holder: {type: projectRole, parameter: '10002'}}
+
+security_schemes:
+-   id: 10300
+    name: Support security
+    levels:
+    -   id: '10200'
+        name: Staff only
+        members:
+        -   {id: 10400, holder: {type: projectRole, parameter: '10002'}}
+        -   {id: 10401, holder: {type: group, parameter: support-leads}}
+
+projects:
+-   id: '10001'
+    key: SUP
+    name: Support
+    lead: ann
+    permission_scheme: 10000
+    security_scheme: 10300
+    roles:
+    -   {role: 10002, users: [ann]}
+    -   {role: 10003, users: [sync]}
+    -   {role: 10100, users: [ann, ravi, olaf], groups: [support-agents]}
+-   id: '10002'
+    key: SEC
+    name: Security response
+    lead: ravi
+    permission_scheme: 10001
+    roles:
+    -   {role: 10002, users: [ann]}
+    -   {role: 10101, users: [ann], groups: [security-team]}
+
+issues:
+-   id: '10042'
+    key: SUP-42
+    project: SUP
+    summary: 'Brookmere Waterworks: P-200 at the Berlin site stops after ten minutes'
+    issuetype: Bug
+    priority: High
+    reporter: jonas
+    created: '2026-10-13T08:12:00Z'
+    description: |-
+        # Symptom
+        Brookmere Waterworks reports that their P-200 at the Berlin site stops
+        after about ten minutes of running.
+
+        # Site
+        Berlin, pump hall 2. The customer's plant operations team is the contact.
+
+        # Next steps
+        Read the controller logs and check the pressure sensor.
+    edits:
+    -   {at: '2026-10-13T08:30:00Z', assignee: ravi, status: In Progress}
+    comments:
+    -   id: '10301'
+        author: ravi
+        at: '2026-10-13T09:05:30Z'
+        body: >-
+            Controller logs checked: the unit runs firmware 3.1. Juniper is
+            supposed to fix the pressure sensor fault.
+    -   id: '10302'
+        author: jonas
+        at: '2026-10-14T13:45:30Z'
+        body: Brookmere called again, the Berlin pump is down and they want an ETA.
+    # Visible to Administrators only.
+    -   id: '10306'
+        author: ann
+        at: '2026-10-15T10:00:00Z'
+        body: 'Internal: approve a service credit for Brookmere.'
+        visibility: {type: role, value: Administrators}
+    # Visible to the support-leads group only.
+    -   id: '10308'
+        author: ravi
+        at: '2026-10-15T10:30:00Z'
+        body: 'Leads only: Brookmere is up for contract renewal, keep the credit offer modest.'
+        visibility: {type: group, value: support-leads}
+    # Posted after the world's start: it appears once the clock passes it.
+    -   id: '10303'
+        author: ravi
+        at: '2026-10-16T10:30:00Z'
+        body: >-
+            Correction to my earlier comment: the controller runs firmware 3.0,
+            not 3.1. Hotfix 3.0.2 is on the Berlin pump and holding.
+-   id: '10047'
+    key: SUP-47
+    project: SUP
+    summary: Berlin P-200 stops intermittently
+    issuetype: Bug
+    reporter: ann
+    created: '2026-10-13T14:05:00Z'
+    description: The Berlin P-200 stops now and then. The customer called the hotline.
+    edits:
+    -   {at: '2026-10-15T15:30:00Z', status: Closed}
+    comments:
+    -   {id: '10304', author: ann, at: '2026-10-15T15:30:30Z', body: 'Duplicate of SUP-42, closing.'}
+    links:
+    -   {type: Duplicate, to: SUP-42, at: '2026-10-15T15:34:00Z'}
+# At a security level: only Ann and Ravi see it, though SUP is open.
+-   id: '10048'
+    key: SUP-48
+    project: SUP
+    summary: 'Brookmere Waterworks: service credit for the Berlin outage'
+    reporter: ann
+    created: '2026-10-15T12:00:00Z'
+    security: '10200'
+    description: The credit covers the two days the Berlin pump was down.
+    comments:
+    -   {id: '10307', author: ravi, at: '2026-10-15T12:30:00Z', body: Credit note drafted.}
+-   id: '10207'
+    key: SEC-7
+    project: SEC
+    summary: 'P-200 controller fault: Lyon unit'
+    issuetype: Bug
+    priority: High
+    status: In Progress
+    reporter: ravi
+    assignee: mei
+    created: '2026-10-14T07:45:00Z'
+    description: |-
+        # Scope
+        Controller fault on a P-200 unit in Lyon, the same pattern as SUP-42.
+
+        # Handling
+        Do not mention the Lyon unit to customers until this issue is cleared.
+    comments:
+    -   id: '10305'
+        author: mei
+        at: '2026-10-14T08:05:30Z'
+        body: Root cause is the pressure sensor debounce in firmware 3.0. The fix ships in Juniper.
+
+# A sub-task of SUP-48: it takes its parent's security level.
+-   id: '10049'
+    key: SUP-49
+    project: SUP
+    parent: SUP-48
+    issuetype: Sub-task
+    summary: Draft the credit note for Brookmere
+    reporter: ann
+    assignee: ravi
+    created: '2026-10-15T12:10:00Z'
+    description: Draft the credit note for the two days of downtime.
+# Opened in SUP, moved to SEC: its id stays, SUP-50 still finds it as SEC-8.
+-   id: '10050'
+    key: SUP-50
+    project: SUP
+    summary: 'Lyon unit: pressure readings out of range'
+    reporter: jonas
+    created: '2026-10-14T09:30:00Z'
+    description: A second Lyon reading came in through the hotline.
+    edits:
+    -   {at: '2026-10-14T10:15:00Z', by: ravi, key: SEC-8, project: SEC}
+    comments:
+    -   {id: '10309', author: ravi, at: '2026-10-14T10:20:00Z', body: 'Moved to SEC: this is the Lyon unit.'}
+
 tokens:
 -   token: xoxp-emu-ann
     person: ann
-    scopes: [channels:read, groups:read, channels:history, groups:history, users:read, users:read.email, chat:write]
+    scopes: &slack_user [channels:read, groups:read, mpim:read, im:read, channels:history, groups:history, mpim:history, im:history, users:read, users:read.email, usergroups:read, chat:write]
 -   token: xoxp-emu-ravi
     person: ravi
-    scopes: [channels:read, groups:read, channels:history, groups:history, users:read, users:read.email, chat:write]
+    scopes: *slack_user
+-   token: xoxp-emu-mei
+    person: mei
+    scopes: *slack_user
 -   token: xoxp-emu-jonas
     person: jonas
-    scopes: [channels:read, groups:read, channels:history, groups:history, users:read, users:read.email, chat:write]
+    scopes: *slack_user
 # Reads without the email scope and cannot post.
 -   token: xoxp-emu-lena
     person: lena
-    scopes: [channels:read, groups:read, channels:history, groups:history, users:read]
+    scopes: [channels:read, groups:read, mpim:read, im:read, channels:history, groups:history, mpim:history, im:history, users:read, usergroups:read]
 # Public channels only: asking for private ones is missing_scope.
 -   token: xoxp-emu-mei-public
     person: mei
     scopes: [channels:read, channels:history, users:read, users:read.email]
+-   token: xoxp-emu-tomas
+    person: tomas
+    scopes: *slack_user
+-   token: xoxp-emu-nora
+    person: nora
+    scopes: *slack_user
+# Deactivated: every call is account_inactive.
+-   token: xoxp-emu-olaf
+    person: olaf
+    scopes: *slack_user
+# The bot's token: it reads only the conversations it is in.
+-   token: xoxb-emu-ops
+    person: opsbot
+    scopes: [channels:read, groups:read, mpim:read, im:read, channels:history, groups:history, mpim:history, im:history, users:read, usergroups:read, chat:write]
+# Jira: OAuth 2.0 (3LO) scopes. Ann administers Jira; Jonas and Lena are not in SEC.
+-   token: jira-emu-ann
+    person: ann
+    scopes: [read:jira-work, read:jira-user]
+-   token: jira-emu-ravi
+    person: ravi
+    scopes: [read:jira-work, read:jira-user]
+-   token: jira-emu-mei
+    person: mei
+    scopes: [read:jira-work, read:jira-user]
+-   token: jira-emu-jonas
+    person: jonas
+    scopes: [read:jira-work, read:jira-user]
+# Without read:jira-user: the people search is refused.
+-   token: jira-emu-lena-work
+    person: lena
+    scopes: [read:jira-work]
+-   token: jira-emu-piotr
+    person: piotr
+    scopes: [read:jira-work, read:jira-user]
+# Inactive: refused at the gateway.
+-   token: jira-emu-olaf
+    person: olaf
+    scopes: [read:jira-work, read:jira-user]
+# The app account: it browses SUP through the add-ons role only.
+-   token: jira-emu-sync
+    person: sync
+    scopes: [read:jira-work, read:jira-user]

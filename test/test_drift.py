@@ -2,7 +2,7 @@
 
 The excerpt for a provider façade comes from the vendor's published
 description, or by hand from its method documentation where it publishes none
-(Slack); the generic façade's is written by hand, so the mechanism itself is
+(Slack); Jira's is cut from Atlassian's OpenAPI description; the generic façade's is written by hand, so the mechanism itself is
 tested.
 """
 
@@ -18,6 +18,7 @@ from fastapi.testclient import TestClient
 from graflo_sources.emulator.app import create_app
 from graflo_sources.emulator.facades.base import Facade
 from graflo_sources.emulator.facades.generic import GenericFacade
+from graflo_sources.emulator.facades.jira import JiraFacade
 from graflo_sources.emulator.facades.slack import SlackFacade
 from graflo_sources.emulator.world import load_world
 
@@ -89,7 +90,11 @@ def served_routes(facade: Facade) -> set[tuple[str, str]]:
     }
 
 
-FACADES = [(GenericFacade(), "generic.yaml"), (SlackFacade(), "slack.yaml")]
+FACADES = [
+    (GenericFacade(), "generic.yaml"),
+    (SlackFacade(), "slack.yaml"),
+    (JiraFacade(), "jira.yaml"),
+]
 
 
 @pytest.mark.parametrize(
@@ -152,16 +157,25 @@ def test_slack_responses_conform_to_the_excerpt() -> None:
     api = "/slack/api"
     ann = {"Authorization": "Bearer xoxp-emu-ann"}
     lena = {"Authorization": "Bearer xoxp-emu-lena"}
+    ravi = {"Authorization": "Bearer xoxp-emu-ravi"}
     with TestClient(create_app(load_world(name="support"))) as client:
+        every = {"types": "public_channel,private_channel,mpim,im"}
         channels = client.get(
-            f"{api}/conversations.list",
-            params={"types": "public_channel,private_channel"},
-            headers=ann,
+            f"{api}/conversations.list", params=every, headers=ann
         ).json()
+        groups = client.get(f"{api}/usergroups.list", headers=ann).json()
         checks: list[tuple[str, dict[str, Any], dict[str, str]]] = [
-            ("conversations.list", {"types": "public_channel,private_channel"}, ann),
+            ("conversations.list", every, ann),
+            ("users.conversations", every, ann),
+            ("users.conversations", every, ravi),
             ("users.list", {}, ann),
             ("users.list", {}, lena),
+            ("usergroups.list", {"include_users": True, "include_count": True}, ann),
+            ("usergroups.list", {}, ann),
+        ]
+        checks += [
+            ("usergroups.users.list", {"usergroup": g["id"]}, ann)
+            for g in groups["usergroups"]
         ]
         for channel in channels["channels"]:
             history = client.get(
@@ -170,6 +184,7 @@ def test_slack_responses_conform_to_the_excerpt() -> None:
                 headers=ann,
             ).json()
             checks.append(("conversations.history", {"channel": channel["id"]}, ann))
+            checks.append(("conversations.info", {"channel": channel["id"]}, ann))
             checks.append(("conversations.members", {"channel": channel["id"]}, ann))
             checks.extend(
                 (
@@ -196,4 +211,148 @@ def test_slack_responses_conform_to_the_excerpt() -> None:
         page = client.get(
             f"/slack/archives/C0SUPPORT1/p{posted['ts'].replace('.', '')}", headers=ann
         )
+        assert page.headers["content-type"].startswith("text/html")
+
+
+def test_jira_responses_conform_to_the_excerpt() -> None:
+    spec = yaml.safe_load((OPENAPI / "jira.yaml").read_text())
+    api = "/jira/rest/api/3"
+    ann = {"Authorization": "Bearer jira-emu-ann"}
+    jonas = {"Authorization": "Bearer jira-emu-jonas"}
+    every = "summary,status,issuetype,priority,project,reporter,assignee,created,updated,issuelinks,description,security,parent"
+    search = {
+        "jql": "updated >= '1970-01-01'",
+        "fields": every,
+        "expand": "renderedFields",
+    }
+    with TestClient(create_app(load_world(name="support"))) as client:
+        client.post("/_emu/clock", json={"set": "2026-10-16T11:00:00Z"})
+        checks: list[tuple[str, str, dict[str, Any], dict[str, str]]] = [
+            ("/search/jql", "/search/jql", search, ann),
+            ("/search/jql", "/search/jql", {**search, "maxResults": 1}, jonas),
+            ("/search/jql", "/search/jql", {"jql": "project = SUP"}, ann),
+            ("/users/search", "/users/search", {}, ann),
+            ("/project/search", "/project/search", {"maxResults": 1}, ann),
+            ("/project/search", "/project/search", {"expand": "lead"}, ann),
+            ("/issue/{issueIdOrKey}", "/issue/SUP-49", {}, ann),
+            (
+                "/issue/{issueIdOrKey}",
+                "/issue/SUP-50",
+                {"expand": "renderedFields"},
+                ann,
+            ),
+            ("/issue/{issueIdOrKey}/changelog", "/issue/SEC-8/changelog", {}, ann),
+            ("/issue/{issueIdOrKey}/changelog", "/issue/SUP-42/changelog", {}, ann),
+            ("/applicationrole", "/applicationrole", {}, ann),
+            ("/group/bulk", "/group/bulk", {}, ann),
+            (
+                "/group/member",
+                "/group/member",
+                {"groupname": "support-agents", "includeInactiveUsers": True},
+                ann,
+            ),
+            ("/role", "/role", {}, ann),
+            ("/project/{projectIdOrKey}/role", "/project/SUP/role", {}, ann),
+            ("/project/{projectIdOrKey}/role/{id}", "/project/SUP/role/10100", {}, ann),
+            ("/permissionscheme", "/permissionscheme", {"expand": "permissions"}, ann),
+            (
+                "/project/{projectKeyOrId}/issuesecuritylevelscheme",
+                "/project/SUP/issuesecuritylevelscheme",
+                {},
+                ann,
+            ),
+            ("/issuesecurityschemes", "/issuesecurityschemes", {}, ann),
+            ("/issuesecurityschemes/project", "/issuesecurityschemes/project", {}, ann),
+            ("/issuesecurityschemes/{id}", "/issuesecurityschemes/10300", {}, ann),
+            (
+                "/issuesecurityschemes/{issueSecuritySchemeId}/members",
+                "/issuesecurityschemes/10300/members",
+                {},
+                ann,
+            ),
+            ("/securitylevel/{id}", "/securitylevel/10200", {}, jonas),
+            (
+                "/mypermissions",
+                "/mypermissions",
+                {"permissions": "BROWSE_PROJECTS,ADMINISTER", "projectKey": "SUP"},
+                ann,
+            ),
+            (
+                "/project/{projectIdOrKey}/roledetails",
+                "/project/SEC/roledetails",
+                {},
+                ann,
+            ),
+            (
+                "/project/{projectIdOrKey}/role/{id}",
+                "/project/10002/role/10101",
+                {},
+                ann,
+            ),
+            (
+                "/project/{projectKeyOrId}/permissionscheme",
+                "/project/SEC/permissionscheme",
+                {"expand": "permissions"},
+                ann,
+            ),
+            (
+                "/project/{projectKeyOrId}/permissionscheme",
+                "/project/SUP/permissionscheme",
+                {},
+                ann,
+            ),
+        ]
+        checks += [
+            (
+                "/issue/{issueIdOrKey}/comment",
+                f"/issue/{key}/comment",
+                {"expand": "renderedBody"},
+                ann,
+            )
+            for key in ("SUP-42", "SUP-47", "SUP-48", "SEC-7", "SEC-8")
+        ]
+        for template, path, params, headers in checks:
+            response = client.get(f"{api}{path}", params=params, headers=headers)
+            assert response.status_code == 200, (path, response.text)
+            schema = _schema(spec, f"{api}{template}", "get", "200")
+            assert conforms(spec, schema, response.json()) == [], (path, params)
+        checked = client.post(
+            f"{api}/permissions/check",
+            json={
+                "accountId": "5f2a1c0e9b3d4a0017a1b004",
+                "globalPermissions": ["ADMINISTER"],
+                "projectPermissions": [
+                    {
+                        "permissions": ["BROWSE_PROJECTS"],
+                        "projects": [10001],
+                        "issues": [10042],
+                    }
+                ],
+            },
+            headers=ann,
+        )
+        schema = _schema(spec, f"{api}/permissions/check", "post", "200")
+        assert conforms(spec, schema, checked.json()) == []
+        permissions = client.get(
+            f"{api}/mypermissions",
+            params={"permissions": "BROWSE_PROJECTS"},
+            headers=ann,
+        ).json()["permissions"]
+        user_permission = {"$ref": "#/components/schemas/UserPermission"}
+        assert all(
+            conforms(spec, user_permission, v) == [] for v in permissions.values()
+        )
+        errors = [
+            (
+                "ErrorCollection",
+                client.get(f"{api}/issue/SEC-7/comment", headers=jonas),
+            ),
+            ("ErrorCollection", client.get(f"{api}/role", headers=jonas)),
+            ("ErrorCollection", client.get(f"{api}/search/jql", headers=ann)),
+            ("GatewayError", client.get(f"{api}/users/search")),
+        ]
+        for name, response in errors:
+            ref = {"$ref": f"#/components/schemas/{name}"}
+            assert conforms(spec, ref, response.json()) == [], name
+        page = client.get("/jira/browse/SUP-42", headers=ann)
         assert page.headers["content-type"].startswith("text/html")

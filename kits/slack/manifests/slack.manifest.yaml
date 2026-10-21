@@ -1,14 +1,17 @@
 # The Slack kit's manifest.
 #
-# People and channels are vertices. Messages are not: the lander keeps each one
-# in the lake, and it comes back through the `source_records` push connector as
-# a SourceRecord attributed to its author's Agent. Memberships are read for the
-# authorization snapshot (access.yaml) and write nothing here.
+# People, their Slack accounts, conversations and user groups are vertices, and
+# so is Slack's own access data, ingested as Slack states it: each account's
+# role flags, each conversation's kind and its current members (`memberOf`),
+# user group members (`inGroup`). Messages are not vertices: the lander keeps
+# each one in the lake, and it comes back through the `source_records` push
+# connector as a SourceRecord attributed to its author's Agent, naming the
+# conversation it was posted in.
 schema:
     metadata:
         name: slack
-        version: "0.1.0"
-        description: Slack people, channels and message provenance.
+        version: "0.2.0"
+        description: Slack people, accounts, conversations, memberships and message provenance.
     core_schema:
         vertex_config:
             vertices:
@@ -26,17 +29,52 @@ schema:
                 identity: [agent_id]
                 secondary_identities:
                 -   {name: by_slack_id, fields: [slack_id]}
+            -   name: SlackAccount
+                description: >-
+                    A Slack user, with the flags Slack reads access by: deactivated,
+                    workspace role, guest, bot, stranger.
+                properties:
+                -   {name: slack_id, type: STRING}
+                -   {name: team_id, type: STRING}
+                -   {name: email, type: STRING}
+                -   {name: deleted, type: BOOL}
+                -   {name: is_admin, type: BOOL}
+                -   {name: is_owner, type: BOOL}
+                -   {name: is_primary_owner, type: BOOL}
+                -   {name: is_restricted, type: BOOL}
+                -   {name: is_ultra_restricted, type: BOOL}
+                -   {name: is_bot, type: BOOL}
+                -   {name: is_app_user, type: BOOL}
+                -   {name: is_workflow_bot, type: BOOL}
+                -   {name: is_invited_user, type: BOOL}
+                -   {name: is_stranger, type: BOOL}
+                identity: [slack_id]
             -   name: Channel
-                description: A Slack channel; a private one is readable by its members only.
+                description: >-
+                    A conversation: a public or private channel (`is_private`), a DM
+                    (`is_im`) or a group DM (`is_mpim`).
                 properties:
                 -   {name: channel_id, type: STRING}
                 -   {name: name, type: STRING}
                 -   {name: is_private, type: BOOL}
+                -   {name: is_im, type: BOOL}
+                -   {name: is_mpim, type: BOOL}
+                -   {name: is_archived, type: BOOL}
+                -   {name: is_general, type: BOOL}
+                -   {name: members_seen_at, type: STRING}
                 identity: [channel_id]
+            -   name: UserGroup
+                description: A user group; a mention handle that grants no access.
+                properties:
+                -   {name: usergroup_id, type: STRING}
+                -   {name: handle, type: STRING}
+                -   {name: name, type: STRING}
+                -   {name: members_seen_at, type: STRING}
+                identity: [usergroup_id]
             -   name: SourceRecord
                 description: >-
                     A message: where its text is in the lake and a hash of it, never
-                    the text.
+                    the text, and the conversation it is in.
                 semantics:
                     iri: http://www.w3.org/ns/prov#Entity
                     exact_match: [http://www.w3.org/ns/prov#Entity]
@@ -49,7 +87,7 @@ schema:
                 -   {name: lake_key, type: STRING}
                 -   {name: lake_pointer, type: STRING}
                 -   {name: thread_id, type: STRING}
-                -   {name: zone_key, type: STRING}
+                -   {name: channel_id, type: STRING}
                 identity: [source_record_id]
         edge_config:
             edges:
@@ -61,31 +99,79 @@ schema:
                     exact_match: [http://www.w3.org/ns/prov#wasAttributedTo]
                 properties:
                 -   {name: role, type: STRING}
+            -   {source: SlackAccount, target: Agent, relation: accountOf}
+            # A membership as of the run that landed it: it holds while its
+            # `seen_at` equals its container's `members_seen_at`.
+            -   {source: SlackAccount, target: Channel, relation: memberOf, properties: [{name: seen_at, type: STRING}]}
+            -   {source: SlackAccount, target: UserGroup, relation: inGroup, properties: [{name: seen_at, type: STRING}]}
     db_profile: {}
 
 ingestion_model:
     resources:
-    # The email is under `profile`, which the nested step reads alone, so `slack_id`
-    # comes from the person's messages (source_records). A person without a
-    # visible email is not written.
+    # The account always; the Agent only for a visible email, which is under `profile`.
     -   name: users
         pipeline:
+        -   vertex: SlackAccount
+            from:
+                slack_id: id
+                team_id: team_id
+                email: profile.email
+                deleted: deleted
+                is_admin: is_admin
+                is_owner: is_owner
+                is_primary_owner: is_primary_owner
+                is_restricted: is_restricted
+                is_ultra_restricted: is_ultra_restricted
+                is_bot: is_bot
+                is_app_user: is_app_user
+                is_workflow_bot: is_workflow_bot
+                is_invited_user: is_invited_user
+                is_stranger: is_stranger
         -   descend:
                 key: profile
                 apply:
                 -   vertex: Agent
-                    from: {agent_id: email, email: email, label: real_name}
+                    from: {agent_id: email, email: email}
+        -   edge: {from: SlackAccount, to: Agent, relation: accountOf}
 
     -   name: channels
         pipeline:
         -   vertex: Channel
-            from: {channel_id: id, name: name, is_private: is_private}
+            from:
+                channel_id: id
+                name: name
+                is_private: is_private
+                is_im: is_im
+                is_mpim: is_mpim
+                is_archived: is_archived
+                is_general: is_general
+                members_seen_at: seen_at
 
+    # One row per current member, with the conversation it was read for.
     -   name: channel_members
         pipeline:
+        -   vertex: SlackAccount
+            from: {slack_id: value}
+            lookup_only: true
         -   vertex: Channel
             from: {channel_id: channel}
             lookup_only: true
+        -   edge: {from: SlackAccount, to: Channel, relation: memberOf}
+
+    -   name: usergroups
+        pipeline:
+        -   vertex: UserGroup
+            from: {usergroup_id: id, handle: handle, name: name, members_seen_at: seen_at}
+
+    -   name: usergroup_members
+        pipeline:
+        -   vertex: SlackAccount
+            from: {slack_id: value}
+            lookup_only: true
+        -   vertex: UserGroup
+            from: {usergroup_id: usergroup}
+            lookup_only: true
+        -   edge: {from: SlackAccount, to: UserGroup, relation: inGroup}
 
     -   name: history
         pipeline:
@@ -100,10 +186,21 @@ ingestion_model:
             lookup_only: true
 
     # One row per message, from graflo_sources: the author's Agent is keyed by
-    # `author_key` (email) and gains `slack_id` from `author_id`.
+    # `author_key` (email) and gains `slack_id` from `author_id`; `channel_id` is
+    # the record's native container.
     -   name: source_records
         pipeline:
         -   vertex: SourceRecord
+            from:
+                source_record_id: source_record_id
+                source_uri: source_uri
+                media_type: media_type
+                content_hash: content_hash
+                retrieved_at: retrieved_at
+                lake_key: lake_key
+                lake_pointer: lake_pointer
+                thread_id: thread_id
+                channel_id: container.channel_id
         -   vertex: Agent
             from: {agent_id: author_key, slack_id: author_id}
         -   edge:
@@ -128,11 +225,12 @@ bindings:
                 ok_path: ok
                 error_path: error
 
+    # Every kind of conversation, archived ones too: their history stays readable.
     -   name: slack_channels
         resource_name: channels
         path: /conversations.list
         retries: 3
-        params: {types: "public_channel,private_channel", exclude_archived: true, limit: 200}
+        params: {types: "public_channel,private_channel,mpim,im", exclude_archived: false, limit: 200}
         pagination:
             request:
                 strategy: cursor
@@ -149,6 +247,24 @@ bindings:
         params: {channel: "{channel}", limit: 200}
         parent: {connector: slack_channels, fields: {channel: id}}
         pagination: *slack_cursor
+
+    # One page: the groups; their members per group.
+    -   name: slack_usergroups
+        resource_name: usergroups
+        path: /usergroups.list
+        retries: 3
+        pagination:
+            request: {strategy: cursor}
+            response: {records_path: usergroups, ok_path: ok, error_path: error}
+
+    -   name: slack_usergroup_members
+        resource_name: usergroup_members
+        path: /usergroups.users.list
+        params: {usergroup: "{usergroup}"}
+        parent: {connector: slack_usergroups, fields: {usergroup: id}}
+        pagination:
+            request: {strategy: cursor}
+            response: {records_path: users, ok_path: ok, error_path: error}
 
     -   name: slack_history
         resource_name: history
@@ -188,3 +304,4 @@ bindings:
     connector_connection:
     -   {connector: slack_users, conn_proxy: slack_source}
     -   {connector: slack_channels, conn_proxy: slack_source}
+    -   {connector: slack_usergroups, conn_proxy: slack_source}

@@ -2,8 +2,8 @@
 
 A text unit names a resource, optionally a list inside each of its records
 (one unit per item), the field holding the text, and the fields that give the
-unit its id, time, author, thread and access zone. Paths resolve on the item
-first, then on the record.
+unit its id, time, author, thread and native container. Paths resolve on the
+item first, then on the record, then on its joined records.
 """
 
 from __future__ import annotations
@@ -16,10 +16,12 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from .paths import TEMPLATE_FILTERS, template_filters
+from .render import Format
 
 _PROVIDER = re.compile(r"^[a-z][a-z0-9-]*$")
 
-MEDIA_TYPES: dict[str, str] = {"plain": "text/plain"}
+#: The media type of every unit's text: HTML and Markdown are rendered to plain text.
+MEDIA_TYPE = "text/plain"
 
 
 class _Model(BaseModel):
@@ -37,23 +39,67 @@ class RecordSpec(_Model):
     id: list[str] = Field(default_factory=lambda: ["id"], min_length=1)
 
 
-class ZoneTerm(_Model):
-    """One base access zone a unit is visible in.
+#: A container value meaning the provider states no restriction of that kind.
+NONE = ""
+
+_CONTAINER_KEY = re.compile(r"^[a-z][a-z0-9_]*$")
+
+JsonScalar = str | int | float | bool | None
+
+
+class ContainerPath(_Model):
+    """Where one native id of a unit's container is.
 
     Attributes:
-        kind: The container kind in the zone key (``channel``, ``project-browse``).
-        field: Path of the provider's immutable container id.
+        path: Path of the id, or several tried in order; the first that holds a
+            non-empty scalar gives it.
+        none_without: Path of the native restriction the id belongs to (an
+            issue's ``fields.security``, a comment's ``visibility``). Where it
+            states no restriction, the id is :data:`NONE`; where it holds one,
+            the id must resolve. ``None`` makes the id required.
+        none_when: What states no restriction at ``none_without``: ``null``, a
+            key present with a null or empty value (an absent key skips the
+            unit), or ``unset``, also an absent key, for a provider that leaves
+            the key out.
     """
 
-    kind: str = Field(min_length=1)
-    field: str = Field(min_length=1)
+    path: str | list[str]
+    none_without: str | None = None
+    none_when: Literal["null", "unset"] = "null"
 
-    @field_validator("kind")
+    @field_validator("path")
     @classmethod
-    def _no_separator(cls, value: str) -> str:
-        if "|" in value:
-            raise ValueError("a zone kind cannot contain '|'")
+    def _some_path(cls, value: str | list[str]) -> str | list[str]:
+        paths = [value] if isinstance(value, str) else value
+        if not paths or not all(paths):
+            raise ValueError("a container path cannot be empty")
         return value
+
+    @property
+    def paths(self) -> list[str]:
+        """The paths tried, in order."""
+        return [self.path] if isinstance(self.path, str) else list(self.path)
+
+
+class JoinSpec(_Model):
+    """Another landed record a unit's paths may read: its issue, for a comment.
+
+    Attributes:
+        resource: Resource of the record joined.
+        by: Path, in the unit's item or record, of the value the joined record
+            is found by.
+        match: Path, in the joined resource's records, that holds that value;
+            ``None`` matches the record id, as ``records`` names it.
+        name: Also reach the joined record as ``<name>.<path>``.
+        when: Path -> value; the join applies only to a unit whose paths hold
+            every value. A join that applies and finds no record skips the unit.
+    """
+
+    resource: str = Field(min_length=1)
+    by: str = Field(min_length=1)
+    match: str | None = None
+    name: str | None = None
+    when: dict[str, JsonScalar] = Field(default_factory=dict)
 
 
 class TextUnitSpec(_Model):
@@ -71,16 +117,31 @@ class TextUnitSpec(_Model):
             optionally fractional, as Slack's ``ts``); records carry it as ISO
             8601 in UTC either way.
         author: Path of the author's provider id.
-        access_zone: Base zones the unit requires, all of them (AND).
+        container: The unit's native access container: name -> where its
+            immutable provider id is. A unit whose required id does not
+            resolve is skipped, never emitted.
         thread: Fields that name the unit's thread, joined like ``unit_id``;
             when one is missing the unit is its own thread.
-        format: How the text is encoded.
+        format: How the text is encoded: ``plain``, ``markdown`` or ``html``.
+            Markdown and HTML are rendered to plain text, which is stored in
+            the lake beside the record.
+        split: ``headings`` makes each section of the text (from one heading
+            to the next) its own unit, ``<unit id>#<anchor>``, the anchor
+            named by its heading (:func:`graflo_sources.render.sections`).
+        max_chars: Cut a longer section between paragraphs; the second and
+            later pieces are ``<anchor>.<n>``. A paragraph longer than this
+            stays whole.
         permalink: Template of the provider page that shows the unit; ``{path}``
             placeholders resolve on the item, the record, then ``base_url``,
             and ``{path|digits}`` keeps only the value's digits.
         metadata: Paths copied into the episode's metadata.
         skip_when_same: Two paths; an item whose values at both are equal is
             not a unit of this kind (a thread's parent among its replies).
+        skip_if: Path -> values; an item whose value at a path is one of them
+            is no text unit (a provider's system message), and is skipped with
+            the reason recorded.
+        join: Other landed records the unit's paths resolve on, in order, after
+            the item and the record.
     """
 
     name: str = Field(min_length=1)
@@ -91,12 +152,43 @@ class TextUnitSpec(_Model):
     written_at: str = Field(min_length=1)
     written_at_format: Literal["iso", "epoch"] = "iso"
     author: str = Field(min_length=1)
-    access_zone: list[ZoneTerm] = Field(min_length=1)
+    container: dict[str, ContainerPath] = Field(min_length=1)
     thread: list[str] | None = None
-    format: Literal["plain"] = "plain"
+    format: Format = "plain"
+    split: Literal["headings"] | None = None
+    max_chars: int | None = Field(default=None, gt=0)
     permalink: str | None = None
     metadata: list[str] = Field(default_factory=list)
     skip_when_same: tuple[str, str] | None = None
+    skip_if: dict[str, list[JsonScalar]] = Field(default_factory=dict)
+    join: list[JoinSpec] = Field(default_factory=list)
+
+    @field_validator("container", mode="before")
+    @classmethod
+    def _path_shorthand(cls, value: object) -> object:
+        if isinstance(value, dict):
+            return {
+                key: {"path": item} if isinstance(item, (str, list)) else item
+                for key, item in value.items()
+            }
+        return value
+
+    @field_validator("container")
+    @classmethod
+    def _container_keys(
+        cls, value: dict[str, ContainerPath]
+    ) -> dict[str, ContainerPath]:
+        bad = sorted(key for key in value if not _CONTAINER_KEY.match(key))
+        if bad:
+            raise ValueError(f"container names must be snake_case: {', '.join(bad)}")
+        return value
+
+    @model_validator(mode="after")
+    def _unique_join_names(self) -> TextUnitSpec:
+        names = [j.name for j in self.join if j.name is not None]
+        if len(set(names)) != len(names):
+            raise ValueError("join names must be unique")
+        return self
 
     @field_validator("permalink")
     @classmethod
@@ -108,8 +200,19 @@ class TextUnitSpec(_Model):
 
     @property
     def media_type(self) -> str:
-        """The media type of the unit's text."""
-        return MEDIA_TYPES[self.format]
+        """The media type of the unit's text, as its record points at it."""
+        return MEDIA_TYPE
+
+    @property
+    def rendered(self) -> bool:
+        """Whether the unit's text is rendered and stored in the lake, not
+        addressed inside the landed record."""
+        return self.format != "plain" or self.sectioned
+
+    @property
+    def sectioned(self) -> bool:
+        """Whether the text is cut into numbered section units."""
+        return self.split is not None or self.max_chars is not None
 
 
 class PeopleSpec(_Model):
@@ -131,7 +234,7 @@ class TextsConfig(_Model):
 
     Attributes:
         version: File format version.
-        provider: Provider prefix of every unit id and zone key.
+        provider: Provider prefix of every unit id.
         records: Record naming per landed resource; a resource not listed is
             landed under its ``id`` field.
         people: Where an author's person key is read; ``None`` leaves

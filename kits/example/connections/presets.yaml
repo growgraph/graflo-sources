@@ -2,12 +2,12 @@
 version: "1.0"
 
 sources:
-  - proxy: example_source
+-   proxy: example_source
     label: Example source (emulator)
     kind: api
     env_prefix: EXAMPLE_SOURCE_
     describe: >-
-      The emulator's generic façade, started by sources/emulator/docker-compose.yaml.
+        The emulator's generic façade, started by sources/emulator/docker-compose.yaml.
     defaults:
-      base_url: http://localhost:8790
-      auth_type: bearer
+        base_url: http://localhost:8790
+        auth_type: bearer

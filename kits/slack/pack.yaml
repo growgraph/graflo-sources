@@ -5,10 +5,10 @@ id: slack
 title: Slack kit
 version: "0.1.0"
 description: >-
-    Public and private channels, their members, people and messages. Each person
-    is an Agent keyed by email; each message lands in the lake and becomes one
-    SourceRecord, never a vertex. Channel membership compiles into an
-    authorization snapshot.
+    Conversations of every kind, their members, user groups, people and their
+    Slack accounts, and messages. Each person is an Agent keyed by email; each
+    message lands in the lake and becomes one SourceRecord in its conversation,
+    never a vertex. Slack's access data is ingested as Slack states it.
 tags: [kit, slack, messages]
 
 manifests:

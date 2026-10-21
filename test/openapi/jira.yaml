@@ -1,0 +1,607 @@
+# The Jira façade's wire contract: an OpenAPI 3.1 excerpt of Atlassian's published
+# description of the Jira Cloud platform REST API v3 (swagger-v3.v3.json, read
+# 2026-10). Only the operations and the fields the façade serves; types as the
+# vendor declares them. GatewayError is the API gateway's 401 body, which the
+# vendor description does not declare. The browse and signin pages are the
+# emulator's.
+openapi: 3.1.0
+info:
+    title: Jira façade
+    version: '1'
+paths:
+    /jira/rest/api/3/search/jql:
+        get:
+            externalDocs: {url: 'https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-issue-search/'}
+            responses:
+                '200':
+                    content:
+                        application/json:
+                            schema: {$ref: '#/components/schemas/SearchAndReconcileResults'}
+    /jira/rest/api/3/issue/{issueIdOrKey}/comment:
+        get:
+            externalDocs: {url: 'https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-issue-comments/'}
+            responses:
+                '200':
+                    content:
+                        application/json:
+                            schema: {$ref: '#/components/schemas/PageOfComments'}
+    /jira/rest/api/3/users/search:
+        get:
+            externalDocs: {url: 'https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-user-search/'}
+            responses:
+                '200':
+                    content:
+                        application/json:
+                            schema: {type: array, items: {$ref: '#/components/schemas/User'}}
+    /jira/rest/api/3/project/search:
+        get:
+            externalDocs: {url: 'https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-projects/'}
+            responses:
+                '200':
+                    content:
+                        application/json:
+                            schema: {$ref: '#/components/schemas/PageBeanProject'}
+    /jira/rest/api/3/project/{projectIdOrKey}/roledetails:
+        get:
+            externalDocs: {url: 'https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-project-roles/'}
+            responses:
+                '200':
+                    content:
+                        application/json:
+                            schema: {type: array, items: {$ref: '#/components/schemas/ProjectRoleDetails'}}
+    /jira/rest/api/3/project/{projectIdOrKey}/role/{id}:
+        get:
+            externalDocs: {url: 'https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-project-roles/'}
+            responses:
+                '200':
+                    content:
+                        application/json:
+                            schema: {$ref: '#/components/schemas/ProjectRole'}
+    /jira/rest/api/3/project/{projectKeyOrId}/permissionscheme:
+        get:
+            externalDocs: {url: 'https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-project-permission-schemes/'}
+            responses:
+                '200':
+                    content:
+                        application/json:
+                            schema: {$ref: '#/components/schemas/PermissionScheme'}
+    /jira/rest/api/3/issue/{issueIdOrKey}:
+        get:
+            externalDocs: {url: 'https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-issues/'}
+            responses:
+                '200':
+                    content:
+                        application/json:
+                            schema: {$ref: '#/components/schemas/IssueBean'}
+    /jira/rest/api/3/issue/{issueIdOrKey}/changelog:
+        get:
+            externalDocs: {url: 'https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-issues/'}
+            responses:
+                '200':
+                    content:
+                        application/json:
+                            schema: {$ref: '#/components/schemas/PageBeanChangelog'}
+    /jira/rest/api/3/applicationrole:
+        get:
+            externalDocs: {url: 'https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-application-roles/'}
+            responses:
+                '200':
+                    content:
+                        application/json:
+                            schema: {type: array, items: {$ref: '#/components/schemas/ApplicationRole'}}
+    /jira/rest/api/3/group/bulk:
+        get:
+            externalDocs: {url: 'https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-groups/'}
+            responses:
+                '200':
+                    content:
+                        application/json:
+                            schema: {$ref: '#/components/schemas/PageBeanGroupDetails'}
+    /jira/rest/api/3/group/member:
+        get:
+            externalDocs: {url: 'https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-groups/'}
+            responses:
+                '200':
+                    content:
+                        application/json:
+                            schema: {$ref: '#/components/schemas/PageBeanUserDetails'}
+    /jira/rest/api/3/role:
+        get:
+            externalDocs: {url: 'https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-project-roles/'}
+            responses:
+                '200':
+                    content:
+                        application/json:
+                            schema: {type: array, items: {$ref: '#/components/schemas/ProjectRole'}}
+    /jira/rest/api/3/project/{projectIdOrKey}/role:
+        get:
+            externalDocs: {url: 'https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-project-roles/'}
+            responses:
+                '200':
+                    content:
+                        application/json:
+                            schema: {type: object, additionalProperties: {type: string}}
+    /jira/rest/api/3/permissionscheme:
+        get:
+            externalDocs: {url: 'https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-permission-schemes/'}
+            responses:
+                '200':
+                    content:
+                        application/json:
+                            schema: {$ref: '#/components/schemas/PermissionSchemes'}
+    /jira/rest/api/3/project/{projectKeyOrId}/issuesecuritylevelscheme:
+        get:
+            externalDocs: {url: 'https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-project-permission-schemes/'}
+            responses:
+                '200':
+                    content:
+                        application/json:
+                            schema: {$ref: '#/components/schemas/SecurityScheme'}
+    /jira/rest/api/3/issuesecurityschemes:
+        get:
+            externalDocs: {url: 'https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-issue-security-schemes/'}
+            responses:
+                '200':
+                    content:
+                        application/json:
+                            schema: {$ref: '#/components/schemas/SecuritySchemes'}
+    /jira/rest/api/3/issuesecurityschemes/project:
+        get:
+            externalDocs: {url: 'https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-issue-security-schemes/'}
+            responses:
+                '200':
+                    content:
+                        application/json:
+                            schema: {$ref: '#/components/schemas/PageBeanIssueSecuritySchemeToProjectMapping'}
+    /jira/rest/api/3/issuesecurityschemes/{id}:
+        get:
+            externalDocs: {url: 'https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-issue-security-schemes/'}
+            responses:
+                '200':
+                    content:
+                        application/json:
+                            schema: {$ref: '#/components/schemas/SecurityScheme'}
+    /jira/rest/api/3/issuesecurityschemes/{issueSecuritySchemeId}/members:
+        get:
+            externalDocs: {url: 'https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-issue-security-level/'}
+            responses:
+                '200':
+                    content:
+                        application/json:
+                            schema: {$ref: '#/components/schemas/PageBeanIssueSecurityLevelMember'}
+    /jira/rest/api/3/securitylevel/{id}:
+        get:
+            externalDocs: {url: 'https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-issue-security-level/'}
+            responses:
+                '200':
+                    content:
+                        application/json:
+                            schema: {$ref: '#/components/schemas/SecurityLevel'}
+    /jira/rest/api/3/mypermissions:
+        get:
+            externalDocs: {url: 'https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-permissions/'}
+            responses:
+                '200':
+                    content:
+                        application/json:
+                            schema: {$ref: '#/components/schemas/Permissions'}
+    /jira/rest/api/3/permissions/check:
+        post:
+            externalDocs: {url: 'https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-permissions/'}
+            responses:
+                '200':
+                    content:
+                        application/json:
+                            schema: {$ref: '#/components/schemas/BulkPermissionGrants'}
+    /jira/browse/{issueIdOrKey}:
+        get:
+            responses:
+                '200':
+                    content:
+                        text/html: {}
+    /jira/signin:
+        get:
+            responses:
+                '200':
+                    content:
+                        text/html: {}
+components:
+    schemas:
+        ErrorCollection:
+            type: object
+            required: [errorMessages, errors]
+            additionalProperties: false
+            properties:
+                errorMessages: {type: array, items: {type: string}}
+                errors: {type: object}
+                status: {type: integer}
+        GatewayError:
+            type: object
+            required: [code, message]
+            additionalProperties: false
+            properties:
+                code: {type: integer}
+                message: {type: string}
+        UserDetails:
+            type: object
+            additionalProperties: false
+            required: [accountId, displayName, active]
+            properties:
+                self: {type: string}
+                accountId: {type: string}
+                accountType: {type: string}
+                displayName: {type: string}
+                emailAddress: {type: string}
+                active: {type: boolean}
+                timeZone: {type: string}
+        User:
+            type: object
+            additionalProperties: false
+            required: [accountId, accountType, displayName, active]
+            properties:
+                self: {type: string}
+                accountId: {type: string}
+                accountType: {type: string, enum: [atlassian, app, customer, unknown]}
+                appType: {type: string}
+                displayName: {type: string}
+                emailAddress: {type: string}
+                active: {type: boolean}
+                guest: {type: boolean}
+                timeZone: {type: string}
+        Document:
+            description: An Atlassian Document Format document.
+            type: object
+            required: [type, version, content]
+            properties:
+                type: {type: string, enum: [doc]}
+                version: {type: integer}
+                content: {type: array, items: {type: object}}
+        Project:
+            type: object
+            additionalProperties: false
+            required: [id, key, name]
+            properties:
+                self: {type: string}
+                id: {type: string}
+                key: {type: string}
+                name: {type: string}
+                projectTypeKey: {type: string}
+                simplified: {type: boolean}
+                style: {type: string}
+                isPrivate: {type: boolean}
+                lead: {$ref: '#/components/schemas/UserDetails'}
+        Named:
+            type: object
+            required: [id, name]
+            properties:
+                self: {type: string}
+                id: {type: string}
+                name: {type: string}
+        IssueLink:
+            type: object
+            additionalProperties: false
+            required: [id, type]
+            properties:
+                id: {type: string}
+                self: {type: string}
+                type:
+                    type: object
+                    additionalProperties: false
+                    properties:
+                        id: {type: string}
+                        name: {type: string}
+                        inward: {type: string}
+                        outward: {type: string}
+                        self: {type: string}
+                inwardIssue: {$ref: '#/components/schemas/LinkedIssue'}
+                outwardIssue: {$ref: '#/components/schemas/LinkedIssue'}
+        LinkedIssue:
+            type: object
+            additionalProperties: false
+            required: [id, key]
+            properties:
+                id: {type: string}
+                key: {type: string}
+                self: {type: string}
+                fields: {type: object}
+        Fields:
+            description: The fields the façade serves, as a `fields` parameter selects them.
+            type: object
+            additionalProperties: false
+            properties:
+                summary: {type: string}
+                status: {$ref: '#/components/schemas/Named'}
+                issuetype: {$ref: '#/components/schemas/Named'}
+                priority: {$ref: '#/components/schemas/Named'}
+                project: {$ref: '#/components/schemas/Project'}
+                reporter: {type: [object, 'null']}
+                assignee: {type: [object, 'null']}
+                created: {type: string}
+                updated: {type: string}
+                description: {type: [object, 'null']}
+                issuelinks: {type: array, items: {$ref: '#/components/schemas/IssueLink'}}
+                security: {type: [object, 'null']}
+                parent: {$ref: '#/components/schemas/LinkedIssue'}
+        IssueBean:
+            type: object
+            additionalProperties: false
+            required: [id, key, self, fields]
+            properties:
+                expand: {type: string}
+                id: {type: string}
+                key: {type: string}
+                self: {type: string}
+                fields: {$ref: '#/components/schemas/Fields'}
+                renderedFields: {type: object}
+        SearchAndReconcileResults:
+            type: object
+            additionalProperties: false
+            required: [issues, isLast]
+            properties:
+                issues: {type: array, items: {$ref: '#/components/schemas/IssueBean'}}
+                nextPageToken: {type: string}
+                isLast: {type: boolean}
+        Comment:
+            type: object
+            additionalProperties: false
+            required: [id, author, body, created, updated]
+            properties:
+                self: {type: string}
+                id: {type: string}
+                author: {$ref: '#/components/schemas/UserDetails'}
+                body: {$ref: '#/components/schemas/Document'}
+                renderedBody: {type: string}
+                updateAuthor: {$ref: '#/components/schemas/UserDetails'}
+                created: {type: string}
+                updated: {type: string}
+                jsdPublic: {type: boolean}
+                visibility:
+                    type: object
+                    additionalProperties: false
+                    required: [type, value]
+                    properties:
+                        type: {type: string, enum: [group, role]}
+                        value: {type: string}
+                        identifier: {type: string}
+        PageOfComments:
+            type: object
+            additionalProperties: false
+            required: [startAt, maxResults, total, comments]
+            properties:
+                startAt: {type: integer}
+                maxResults: {type: integer}
+                total: {type: integer}
+                comments: {type: array, items: {$ref: '#/components/schemas/Comment'}}
+        PageBeanProject:
+            type: object
+            additionalProperties: false
+            required: [startAt, maxResults, total, isLast, values]
+            properties:
+                self: {type: string}
+                nextPage: {type: string}
+                maxResults: {type: integer}
+                startAt: {type: integer}
+                total: {type: integer}
+                isLast: {type: boolean}
+                values: {type: array, items: {$ref: '#/components/schemas/Project'}}
+        ProjectRoleDetails:
+            type: object
+            additionalProperties: false
+            required: [id, name]
+            properties:
+                self: {type: string}
+                name: {type: string}
+                id: {type: integer}
+                description: {type: string}
+                admin: {type: boolean}
+                default: {type: boolean}
+                roleConfigurable: {type: boolean}
+                translatedName: {type: string}
+        RoleActor:
+            type: object
+            additionalProperties: false
+            required: [id, type]
+            properties:
+                id: {type: integer}
+                displayName: {type: string}
+                name: {type: string}
+                type: {type: string, enum: [atlassian-group-role-actor, atlassian-user-role-actor]}
+                actorUser:
+                    type: object
+                    additionalProperties: false
+                    properties:
+                        accountId: {type: string}
+                actorGroup:
+                    type: object
+                    additionalProperties: false
+                    properties:
+                        displayName: {type: string}
+                        groupId: {type: string}
+                        name: {type: string}
+        ProjectRole:
+            type: object
+            additionalProperties: false
+            required: [id, name, actors]
+            properties:
+                self: {type: string}
+                name: {type: string}
+                id: {type: integer}
+                description: {type: string}
+                actors: {type: array, items: {$ref: '#/components/schemas/RoleActor'}}
+                admin: {type: boolean}
+                default: {type: boolean}
+                roleConfigurable: {type: boolean}
+                translatedName: {type: string}
+        PermissionHolder:
+            type: object
+            additionalProperties: false
+            required: [type]
+            properties:
+                type: {type: string}
+                parameter: {type: string}
+                value: {type: string}
+                expand: {type: string}
+        PermissionGrant:
+            type: object
+            required: [id, holder, permission]
+            properties:
+                id: {type: integer}
+                self: {type: string}
+                holder: {$ref: '#/components/schemas/PermissionHolder'}
+                permission: {type: string}
+        PermissionScheme:
+            type: object
+            required: [id, name]
+            properties:
+                expand: {type: string}
+                id: {type: integer}
+                self: {type: string}
+                name: {type: string}
+                description: {type: string}
+                permissions: {type: array, items: {$ref: '#/components/schemas/PermissionGrant'}}
+        PermissionSchemes:
+            type: object
+            additionalProperties: false
+            required: [permissionSchemes]
+            properties:
+                permissionSchemes: {type: array, items: {$ref: '#/components/schemas/PermissionScheme'}}
+        ChangeDetails:
+            type: object
+            additionalProperties: false
+            properties:
+                field: {type: string}
+                fieldId: {type: string}
+                fieldtype: {type: string}
+                from: {type: [string, 'null']}
+                fromString: {type: [string, 'null']}
+                to: {type: [string, 'null']}
+                toString: {type: [string, 'null']}
+        Changelog:
+            type: object
+            additionalProperties: false
+            properties:
+                author: {$ref: '#/components/schemas/UserDetails'}
+                created: {type: string}
+                id: {type: string}
+                items: {type: array, items: {$ref: '#/components/schemas/ChangeDetails'}}
+        PageBeanChangelog:
+            type: object
+            properties:
+                values: {type: array, items: {$ref: '#/components/schemas/Changelog'}}
+        GroupName:
+            type: object
+            additionalProperties: false
+            properties:
+                groupId: {type: string}
+                name: {type: string}
+                self: {type: string}
+        ApplicationRole:
+            type: object
+            additionalProperties: false
+            properties:
+                defaultGroups: {type: array, items: {type: string}}
+                defaultGroupsDetails: {type: array, items: {$ref: '#/components/schemas/GroupName'}}
+                defined: {type: boolean}
+                groupDetails: {type: array, items: {$ref: '#/components/schemas/GroupName'}}
+                groups: {type: array, items: {type: string}}
+                hasUnlimitedSeats: {type: boolean}
+                key: {type: string}
+                name: {type: string}
+                numberOfSeats: {type: integer}
+                platform: {type: boolean}
+                remainingSeats: {type: integer}
+                selectedByDefault: {type: boolean}
+                userCount: {type: integer}
+                userCountDescription: {type: string}
+        GroupDetails:
+            type: object
+            additionalProperties: false
+            properties:
+                groupId: {type: string}
+                name: {type: string}
+        PageBeanGroupDetails:
+            type: object
+            properties:
+                values: {type: array, items: {$ref: '#/components/schemas/GroupDetails'}}
+        PageBeanUserDetails:
+            type: object
+            properties:
+                values: {type: array, items: {$ref: '#/components/schemas/UserDetails'}}
+        SecurityLevel:
+            type: object
+            additionalProperties: false
+            properties:
+                description: {type: string}
+                id: {type: string}
+                isDefault: {type: boolean}
+                issueSecuritySchemeId: {type: string}
+                name: {type: string}
+                self: {type: string}
+        SecurityScheme:
+            type: object
+            additionalProperties: false
+            properties:
+                defaultSecurityLevelId: {type: integer}
+                description: {type: string}
+                id: {type: integer}
+                levels: {type: array, items: {$ref: '#/components/schemas/SecurityLevel'}}
+                name: {type: string}
+                self: {type: string}
+        SecuritySchemes:
+            type: object
+            additionalProperties: false
+            properties:
+                issueSecuritySchemes: {type: array, items: {$ref: '#/components/schemas/SecurityScheme'}}
+        IssueSecuritySchemeToProjectMapping:
+            type: object
+            additionalProperties: false
+            properties:
+                issueSecuritySchemeId: {type: string}
+                projectId: {type: string}
+        PageBeanIssueSecuritySchemeToProjectMapping:
+            type: object
+            properties:
+                values: {type: array, items: {$ref: '#/components/schemas/IssueSecuritySchemeToProjectMapping'}}
+        IssueSecurityLevelMember:
+            type: object
+            additionalProperties: false
+            required: [holder, id, issueSecurityLevelId]
+            properties:
+                holder: {$ref: '#/components/schemas/PermissionHolder'}
+                id: {type: integer}
+                issueSecurityLevelId: {type: integer}
+        PageBeanIssueSecurityLevelMember:
+            type: object
+            properties:
+                values: {type: array, items: {$ref: '#/components/schemas/IssueSecurityLevelMember'}}
+        UserPermission:
+            type: object
+            additionalProperties: false
+            properties:
+                deprecatedKey: {type: boolean}
+                description: {type: string}
+                havePermission: {type: boolean}
+                id: {type: string}
+                key: {type: string}
+                name: {type: string}
+                type: {type: string, enum: [GLOBAL, PROJECT]}
+        Permissions:
+            type: object
+            additionalProperties: false
+            properties:
+                permissions: {type: object}
+        BulkProjectPermissionGrants:
+            type: object
+            additionalProperties: false
+            required: [issues, permission, projects]
+            properties:
+                issues: {type: array, items: {type: integer}}
+                permission: {type: string}
+                projects: {type: array, items: {type: integer}}
+        BulkPermissionGrants:
+            type: object
+            additionalProperties: false
+            required: [globalPermissions, projectPermissions]
+            properties:
+                globalPermissions: {type: array, items: {type: string}}
+                projectPermissions: {type: array, items: {$ref: '#/components/schemas/BulkProjectPermissionGrants'}}

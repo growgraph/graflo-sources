@@ -11,8 +11,10 @@
         --context-window 3 --out episodes.jsonl
 
 ``land`` appends to the index and prints the new high-water marks; pass them
-back with ``--since`` on the next run. With ``--authz PATH`` it also writes
-the pull's authorization snapshot.
+back with ``--since`` on the next run.
+
+``--lake`` is a directory, or ``s3://<bucket>[/<prefix>]`` for an S3 lake; see
+:data:`LAKE_HELP` for its environment.
 """
 
 from __future__ import annotations
@@ -27,10 +29,9 @@ from typing import Any, TextIO
 import click
 from pydantic import BaseModel
 
-from .access import build_snapshot, principal_by_email
 from .episodes import build_episodes
 from .kit import check_kit, load_kit
-from .lake import FileLake
+from .lake import FileLake, Lake, S3Lake
 from .lander import ApiConnection, LandedRecord, api_connectors, land
 from .records import SourceRecordRecord, build_source_records
 
@@ -48,6 +49,50 @@ def _write_jsonl(rows: Iterable[BaseModel], out: TextIO) -> int:
         out.write(row.model_dump_json() + "\n")
         count += 1
     return count
+
+
+S3_ENV = {
+    "endpoint_url": "LAKE_S3_ENDPOINT_URL",
+    "region": "LAKE_S3_REGION",
+    "aws_access_key_id": "LAKE_S3_ACCESS_KEY_ID",
+    "aws_secret_access_key": "LAKE_S3_SECRET_ACCESS_KEY",
+}
+
+LAKE_HELP = (
+    "A directory, or s3://BUCKET[/PREFIX]. An S3 lake reads LAKE_S3_ENDPOINT_URL, "
+    "LAKE_S3_REGION, LAKE_S3_ACCESS_KEY_ID and LAKE_S3_SECRET_ACCESS_KEY; unset "
+    "credentials fall back to boto3's own (AWS_*)."
+)
+
+
+def open_lake(value: str, *, must_exist: bool = False) -> Lake:
+    """The lake *value* names: ``s3://bucket[/prefix]`` or a directory.
+
+    Raises:
+        click.UsageError: An S3 URL without a bucket, or, with *must_exist*, a
+            directory that does not exist.
+    """
+    if value.startswith("s3://"):
+        from graflo.connections.sources import S3GeneralizedConnConfig
+
+        bucket, _, prefix = value.removeprefix("s3://").partition("/")
+        if not bucket:
+            raise click.UsageError(f"no bucket in --lake {value!r}")
+        env = {field: os.environ.get(name) or None for field, name in S3_ENV.items()}
+        config = S3GeneralizedConnConfig(
+            bucket=bucket,
+            endpoint_url=env["endpoint_url"],
+            region=env["region"],
+            aws_access_key_id=env["aws_access_key_id"],
+            aws_secret_access_key=env["aws_secret_access_key"],
+        )
+        return S3Lake.from_config(config, prefix=prefix)
+    root = Path(value)
+    if root.exists() and not root.is_dir():
+        raise click.UsageError(f"--lake {value!r} is not a directory")
+    if must_exist and not root.is_dir():
+        raise click.UsageError(f"--lake {value!r} does not exist")
+    return FileLake(root)
 
 
 def _since(values: tuple[str, ...], connectors: list[str]) -> dict[str, str]:
@@ -92,12 +137,7 @@ def check_command(kit_dir: Path) -> None:
 @click.option(
     "--token-env", default=None, help="Environment variable holding the bearer token."
 )
-@click.option(
-    "--lake",
-    "lake_dir",
-    required=True,
-    type=click.Path(file_okay=False, path_type=Path),
-)
+@click.option("--lake", "lake_url", required=True, help=LAKE_HELP)
 @click.option("--installation", required=True, help="Provider installation id.")
 @click.option(
     "--index",
@@ -111,27 +151,21 @@ def check_command(kit_dir: Path) -> None:
 )
 @click.option("--manifest", "manifest_key", default=None, help="Kit manifest key.")
 @click.option(
-    "--authz",
-    type=click.Path(dir_okay=False, path_type=Path),
-    default=None,
-    help="Write this pull's authorization snapshot (JSON Lines); needs access.yaml.",
-)
-@click.option(
-    "--holds-by-email",
-    is_flag=True,
-    help="Link each account to a principal by its email; only for verified emails.",
+    "--resource",
+    "resources",
+    multiple=True,
+    help="Land only this resource; repeat for several. All by default.",
 )
 def land_command(
     kit_dir: Path,
     base_url: str,
     token_env: str | None,
-    lake_dir: Path,
+    lake_url: str,
     installation: str,
     index: Path,
     since: tuple[str, ...],
     manifest_key: str | None,
-    authz: Path | None,
-    holds_by_email: bool,
+    resources: tuple[str, ...],
 ) -> None:
     """Read the kit's API connectors and land each record once."""
     kit = load_kit(kit_dir)
@@ -140,30 +174,25 @@ def land_command(
         token = os.environ.get(token_env)
         if not token:
             raise click.UsageError(f"{token_env} is not set")
-    if authz is not None and kit.access is None:
-        raise click.UsageError(f"kit {kit.name!r} has no access.yaml")
-    watermarked = [
-        c.name or c.hash for _, c, _ in api_connectors(kit, manifest_key) if c.watermark
-    ]
-    lake = FileLake(lake_dir)
+    connectors = api_connectors(kit, manifest_key)
+    landable = {resource for resource, _, _ in connectors}
+    unknown = sorted(set(resources) - landable)
+    if unknown:
+        raise click.UsageError(
+            f"kit {kit.name!r} has no API resource {', '.join(unknown)}; "
+            f"it has {', '.join(sorted(landable))}"
+        )
+    watermarked = [c.name or c.hash for _, c, _ in connectors if c.watermark]
+    lake = open_lake(lake_url)
     result = land(
         kit,
         ApiConnection(base_url=base_url, token=token),
         lake,
         installation=installation,
         since=_since(since, watermarked),
+        resources=resources or None,
         manifest_key=manifest_key,
     )
-    if authz is not None and kit.access is not None:
-        snapshot = build_snapshot(
-            result.records,
-            kit.access,
-            lake,
-            provider=kit.provider,
-            principal_of=principal_by_email if holds_by_email else None,
-        )
-        authz.parent.mkdir(parents=True, exist_ok=True)
-        snapshot.write_jsonl(authz)
     index.parent.mkdir(parents=True, exist_ok=True)
     with index.open("a", encoding="utf-8") as out:
         _write_jsonl(result.records, out)
@@ -186,12 +215,7 @@ def land_command(
     required=True,
     type=click.Path(exists=True, file_okay=False, path_type=Path),
 )
-@click.option(
-    "--lake",
-    "lake_dir",
-    required=True,
-    type=click.Path(exists=True, file_okay=False, path_type=Path),
-)
+@click.option("--lake", "lake_url", required=True, help=LAKE_HELP)
 @click.option(
     "--index",
     required=True,
@@ -200,13 +224,19 @@ def land_command(
 @click.option("--base-url", default=None, help="Fills {base_url} in permalinks.")
 @click.option("--out", type=click.File("w"), default="-")
 def records_command(
-    kit_dir: Path, lake_dir: Path, index: Path, base_url: str | None, out: TextIO
+    kit_dir: Path, lake_url: str, index: Path, base_url: str | None, out: TextIO
 ) -> None:
-    """Emit one SourceRecord record per text unit of the landed records."""
+    """Emit one SourceRecord record per text unit of the landed records.
+
+    The rendered text of HTML, Markdown and sectioned units is written to the lake.
+    """
     kit = load_kit(kit_dir)
     landed = [LandedRecord.model_validate(row) for row in _read_jsonl(index)]
     result = build_source_records(
-        landed, kit.texts, FileLake(lake_dir), base_url=base_url
+        landed,
+        kit.texts,
+        open_lake(lake_url, must_exist=True),
+        base_url=base_url,
     )
     _write_jsonl(result.records, out)
     for skipped in result.skipped:
@@ -218,12 +248,7 @@ def records_command(
 
 
 @main.command("episodes")
-@click.option(
-    "--lake",
-    "lake_dir",
-    required=True,
-    type=click.Path(exists=True, file_okay=False, path_type=Path),
-)
+@click.option("--lake", "lake_url", required=True, help=LAKE_HELP)
 @click.option(
     "--records",
     "records_file",
@@ -235,13 +260,13 @@ def records_command(
 )
 @click.option("--out", type=click.File("w"), default="-")
 def episodes_command(
-    lake_dir: Path, records_file: Path, context_window: int, out: TextIO
+    lake_url: str, records_file: Path, context_window: int, out: TextIO
 ) -> None:
     """Build episodes from SourceRecord records, reading text from the lake."""
     records = [
         SourceRecordRecord.model_validate(row) for row in _read_jsonl(records_file)
     ]
     episodes = build_episodes(
-        records, FileLake(lake_dir), context_window=context_window
+        records, open_lake(lake_url, must_exist=True), context_window=context_window
     )
     _write_jsonl(episodes, out)

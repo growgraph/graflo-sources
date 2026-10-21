@@ -2,19 +2,38 @@
 
 Under ``/slack``:
 
-* ``GET /api/conversations.list`` -- ``types`` of ``public_channel`` and
-  ``private_channel``; a private channel is listed to its members only.
-* ``GET /api/conversations.history`` -- a channel's top-level messages, newest
-  first; ``oldest`` and ``latest`` are exclusive unless ``inclusive``.
+* ``GET /api/conversations.list`` -- ``types`` of ``public_channel``,
+  ``private_channel``, ``mpim`` and ``im``, each with its own ``*:read`` scope;
+  ``exclude_archived``.
+* ``GET /api/users.conversations`` -- the conversations a user is in, among
+  those the caller may see; ``GET /api/conversations.info`` -- one of them.
+* ``GET /api/conversations.history`` -- a conversation's top-level messages,
+  newest first, with ``channel_join``, ``channel_leave``,
+  ``channel_convert_to_private`` and ``channel_archive`` messages where its
+  membership or kind changed; ``oldest`` and ``latest`` are exclusive unless
+  ``inclusive``.
 * ``GET /api/conversations.replies`` -- a thread: the parent always, then
   the replies inside the same window.
-* ``GET /api/conversations.members``, ``GET /api/users.list`` -- membership and
-  people; ``profile.email`` only with ``users:read.email``.
+* ``GET /api/conversations.members``, ``GET /api/users.list`` -- current
+  membership and people with their role flags; ``profile.email`` only with
+  ``users:read.email``.
+* ``GET /api/usergroups.list``, ``GET /api/usergroups.users.list`` -- user
+  groups, which grant nothing.
 * ``POST /api/chat.postMessage`` -- JSON or form; the message is readable at
   once, past any earlier ``ts``.
 * ``GET /archives/{channel}/p{digits}`` -- the message page, as HTML, for the
   token in the ``Authorization`` header or the ``emu_slack_token`` cookie,
   which ``GET /signin?token=`` sets.
+
+Who reads what is Slack's rule. A conversation's members read it; a full
+member (no guest, bot, app or invited user) also reads every public channel
+without joining it; guests read only their channels; owners and admins get
+nothing from their role; a bot or an app installation sees public channels
+listed but reads only the conversations it is in (``not_in_channel``); a
+deactivated account's token is ``account_inactive`` and it is in no
+conversation, though its messages stay. A deleted message is gone; a reply also
+sent to the channel is in its history as ``thread_broadcast``. Membership is current:
+someone who left a private channel no longer reads its history.
 
 Lists page by cursor at ``response_metadata.next_cursor``, empty on the last
 page. Errors are ``{"ok": false, "error": <code>}`` with HTTP 200, as Slack
@@ -37,12 +56,27 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
 from ..errors import EmulatorError, MalformedBody
 from ..state import Emulator, MessageView, Token
-from ..world import Container, Person
+from ..world import Container, ContainerEvent, Person, SlackAccount
 from .generic import decode_cursor, encode_cursor
 
 MAX_PAGE = 1000
 TOKEN_COOKIE = "emu_slack_token"
-CHANNEL_TYPES = {"public_channel": "public", "private_channel": "private"}
+#: Conversation type -> the scope family of its ``:read`` and ``:history`` scopes.
+CONVERSATION_TYPES = {
+    "public_channel": "channels",
+    "private_channel": "groups",
+    "mpim": "mpim",
+    "im": "im",
+}
+SYSTEM_TEXTS = {
+    "join": ("channel_join", "<@{user}> has joined the channel"),
+    "leave": ("channel_leave", "<@{user}> has left the channel"),
+    "convert_to_private": (
+        "channel_convert_to_private",
+        "<@{user}> made this channel private",
+    ),
+    "archive": ("channel_archive", "<@{user}> archived the channel"),
+}
 _TS = re.compile(r"^\d{1,12}(\.\d{1,6})?$")
 _PERMALINK = re.compile(r"^p(\d{7,18})$")
 
@@ -98,17 +132,42 @@ def _page(
     }
 
 
+def _system_view(
+    emulator: Emulator, container: Container, index: int, event: ContainerEvent
+) -> MessageView:
+    subtype, text = SYSTEM_TEXTS[event.action]
+    user = emulator.world.person(event.person).handles.get("slack", event.person)
+    return MessageView(
+        id=f"{container.id}#{index}",
+        container=container.id,
+        author=event.person,
+        text=text.format(user=user),
+        created_at=event.at,
+        updated_at=event.at,
+        subtype=subtype,
+    )
+
+
 class _Threads:
-    """Messages of one channel as they stand now, with their threads."""
+    """Messages of one channel as they stand now, with their threads and the
+    system messages of its events."""
 
     def __init__(self, emulator: Emulator, channel: str) -> None:
         views = [m for m in emulator.messages() if m.container == channel]
+        found = emulator.world.container(channel)
+        if found is not None:
+            now = emulator.now()
+            views += [
+                _system_view(emulator, found, index, event)
+                for index, event in enumerate(found.events)
+                if event.at <= now
+            ]
         self.by_id = {m.id: m for m in views}
         self.replies: dict[str, list[MessageView]] = {}
         for view in sorted(views, key=lambda m: (m.created_at, m.id)):
             if view.thread is not None:
                 self.replies.setdefault(view.thread, []).append(view)
-        self.top = [m for m in views if m.thread is None]
+        self.top = [m for m in views if m.thread is None or m.broadcast]
 
     def by_ts(self, ts: str) -> MessageView | None:
         return next(
@@ -132,7 +191,8 @@ class SlackFacade:
         return emulator.world.person(person).handles.get(self.name, person)
 
     def user(self, emulator: Emulator, person: Person, token: Token) -> dict[str, Any]:
-        """A ``users.list`` member; the email needs ``users:read.email``."""
+        """A ``users.list`` member with its role flags; the email needs
+        ``users:read.email``."""
         profile: dict[str, Any] = {
             "real_name": person.name,
             "display_name": person.name.split(" ")[0],
@@ -143,35 +203,110 @@ class SlackFacade:
             and "users:read.email" in token.scopes
         ):
             profile["email"] = person.email
+        account = person.slack
         return {
             "id": self.handle(emulator, person.key),
             "team_id": emulator.world.installation.id,
             "name": person.key,
             "real_name": person.name,
-            "deleted": False,
-            "is_bot": False,
-            "is_restricted": False,
-            "is_ultra_restricted": False,
+            "deleted": account.deleted,
+            "is_admin": account.role in ("primary_owner", "owner", "admin"),
+            "is_owner": account.role in ("primary_owner", "owner"),
+            "is_primary_owner": account.role == "primary_owner",
+            "is_restricted": account.guest,
+            "is_ultra_restricted": account.role == "single_channel_guest",
+            "is_bot": account.bot,
+            "is_app_user": account.app_user,
+            "is_workflow_bot": account.workflow_bot,
+            "is_invited_user": account.invited,
+            "is_stranger": account.stranger,
             "profile": profile,
         }
+
+    @staticmethod
+    def account(emulator: Emulator, token: Token) -> SlackAccount | None:
+        """The Slack account behind *token*; ``None`` for an app installation."""
+        if token.person is None:
+            return None
+        return emulator.world.person(token.person).slack
+
+    @staticmethod
+    def members(emulator: Emulator, container: Container) -> list[str]:
+        """The conversation's members now; a deactivated account is in none."""
+        world = emulator.world
+        return [
+            m
+            for m in container.members_at(emulator.now())
+            if not world.person(m).slack.deleted
+        ]
+
+    @staticmethod
+    def conversation_type(emulator: Emulator, container: Container) -> str:
+        """``public_channel``, ``private_channel``, ``mpim`` or ``im``, now."""
+        if container.kind in ("im", "mpim"):
+            return container.kind
+        if container.private_at(emulator.now()):
+            return "private_channel"
+        return "public_channel"
+
+    def can_see(self, emulator: Emulator, token: Token, container: Container) -> bool:
+        """Whether *token* finds *container*: listed, described, its members read.
+
+        Members find it; a public channel is found by full members and bots,
+        and by an app installation; a guest finds only their conversations.
+        """
+        if token.person in self.members(emulator, container):
+            return True
+        if self.conversation_type(emulator, container) != "public_channel":
+            return False
+        account = self.account(emulator, token)
+        return account is None or account.full_member or account.bot
+
+    def can_read(self, emulator: Emulator, token: Token, container: Container) -> bool:
+        """Whether *token* reads *container*'s messages: a member, or a full
+        member for a public channel; a bot or an app installation only where it
+        is a member."""
+        if token.person in self.members(emulator, container):
+            return True
+        if self.conversation_type(emulator, container) != "public_channel":
+            return False
+        account = self.account(emulator, token)
+        return account is not None and account.full_member
 
     def channel(
         self, emulator: Emulator, container: Container, token: Token
     ) -> dict[str, Any]:
-        """A ``conversations.list`` channel with its permission-bearing fields."""
-        return {
-            "id": container.id,
-            "name": container.name,
-            "is_channel": True,
-            "is_group": False,
-            "is_im": False,
-            "is_mpim": False,
-            "is_private": container.visibility == "private",
-            "is_archived": False,
-            "is_member": token.person in container.members,
-            "created": calendar.timegm(emulator.world.start.utctimetuple()),
-            "num_members": len(container.members),
-        }
+        """A conversation object with its permission-bearing fields."""
+        now = emulator.now()
+        kind = self.conversation_type(emulator, container)
+        members = self.members(emulator, container)
+        item: dict[str, Any] = {"id": container.id}
+        if kind == "im":
+            other = next(
+                (m for m in container.members if m != token.person),
+                container.members[0],
+            )
+            item["user"] = self.handle(emulator, other)
+            item["is_user_deleted"] = emulator.world.person(other).slack.deleted
+        else:
+            item["name"] = container.name
+        item.update(
+            {
+                "is_channel": container.kind == "channel",
+                "is_group": False,
+                "is_im": kind == "im",
+                "is_mpim": kind == "mpim",
+                "is_private": kind != "public_channel",
+                "is_archived": container.archived_at(now),
+                "is_general": container.general,
+                "is_member": token.person in members,
+                "context_team_id": emulator.world.installation.id,
+                "created": calendar.timegm(emulator.world.start.utctimetuple()),
+            }
+        )
+        if kind != "im":
+            item["num_members"] = len(members)
+        return item
 
     def message(
         self, emulator: Emulator, view: MessageView, threads: _Threads
@@ -183,6 +318,10 @@ class SlackFacade:
             "text": view.text,
             "ts": slack_ts(view.created_at),
         }
+        if view.subtype is not None:
+            item["subtype"] = view.subtype
+        elif view.broadcast:
+            item["subtype"] = "thread_broadcast"
         if view.thread is not None:
             parent = threads.by_id.get(view.thread)
             if parent is not None:
@@ -226,6 +365,11 @@ class SlackFacade:
         response: Response | None,
     ) -> Token:
         token = emulator.authenticate(authorization, scopes[0])
+        if (
+            token.person is not None
+            and emulator.world.person(token.person).slack.deleted
+        ):
+            raise EmulatorError(401, "account_inactive", "the account is deactivated")
         for scope in scopes[1:]:
             if scope not in token.scopes:
                 raise EmulatorError(
@@ -241,6 +385,13 @@ class SlackFacade:
             raise MalformedBody()
         return token
 
+    @staticmethod
+    def conversations(emulator: Emulator) -> list[Container]:
+        """Every Slack conversation in the world, in world order."""
+        return [
+            c for c in emulator.world.containers if c.kind in ("channel", "im", "mpim")
+        ]
+
     def _conversation(
         self,
         emulator: Emulator,
@@ -250,33 +401,67 @@ class SlackFacade:
         tier: str,
         response: Response | None,
     ) -> tuple[Token, Container]:
-        """Admit a request on *channel*; the scope family follows its privacy."""
-        found = emulator.world.container(channel)
-        if found is not None and found.kind != "channel":
-            found = None
-        family = (
-            "groups"
-            if found is not None and found.visibility == "private"
-            else "channels"
+        """Admit a request on *channel*; the scope family follows its type.
+
+        Raises:
+            EmulatorError: ``channel_not_found`` for a conversation the token
+                does not find; ``not_in_channel`` for ``history`` on one it
+                finds but may not read.
+        """
+        found = next((c for c in self.conversations(emulator) if c.id == channel), None)
+        kind = (
+            self.conversation_type(emulator, found)
+            if found is not None
+            else "public_channel"
         )
         token = self._admit(
-            emulator, authorization, [f"{family}:{action}"], tier, response
+            emulator,
+            authorization,
+            [f"{CONVERSATION_TYPES[kind]}:{action}"],
+            tier,
+            response,
         )
-        if found is None or not emulator.can_see(token, found):
+        if found is None or not self.can_see(emulator, token, found):
             raise EmulatorError(404, "channel_not_found", f"no channel {channel}")
+        if action == "history" and not self.can_read(emulator, token, found):
+            raise EmulatorError(403, "not_in_channel", f"not in {channel}")
         return token, found
 
-    @staticmethod
-    def _find_channel(emulator: Emulator, ref: str) -> Container | None:
+    def _find_channel(self, emulator: Emulator, ref: str) -> Container | None:
         name = ref.removeprefix("#")
         return next(
             (
                 c
-                for c in emulator.world.containers
-                if c.kind == "channel" and (c.id == ref or c.name == name)
+                for c in self.conversations(emulator)
+                if c.id == ref or (c.kind == "channel" and c.name == name)
             ),
             None,
         )
+
+    @staticmethod
+    def _types(types: str) -> set[str]:
+        wanted = {t.strip() for t in types.split(",") if t.strip()}
+        if not wanted or wanted - set(CONVERSATION_TYPES):
+            raise EmulatorError(400, "invalid_types", f"types {types!r}")
+        return wanted
+
+    def _listed(
+        self,
+        emulator: Emulator,
+        token: Token,
+        wanted: set[str],
+        exclude_archived: bool,
+        member: str | None = None,
+    ) -> list[dict[str, Any]]:
+        now = emulator.now()
+        return [
+            self.channel(emulator, c, token)
+            for c in self.conversations(emulator)
+            if self.conversation_type(emulator, c) in wanted
+            and self.can_see(emulator, token, c)
+            and not (exclude_archived and c.archived_at(now))
+            and (member is None or member in self.members(emulator, c))
+        ]
 
     # --- routes ---------------------------------------------------------------
 
@@ -293,25 +478,62 @@ class SlackFacade:
             limit: int = Query(default=100, ge=1, le=MAX_PAGE),
             authorization: str | None = Header(default=None),
         ) -> dict[str, Any]:
-            wanted = {t.strip() for t in types.split(",") if t.strip()}
-            if not wanted or wanted - set(CHANNEL_TYPES):
-                raise EmulatorError(400, "invalid_types", f"types {types!r}")
+            wanted = self._types(types)
             scopes = [
-                scope
-                for kind, scope in (
-                    ("public_channel", "channels:read"),
-                    ("private_channel", "groups:read"),
-                )
+                f"{family}:read"
+                for kind, family in CONVERSATION_TYPES.items()
                 if kind in wanted
             ]
             token = self._admit(emulator, authorization, scopes, "read", response)
-            visibilities = {CHANNEL_TYPES[t] for t in wanted}
-            rows = [
-                self.channel(emulator, c, token)
-                for c in emulator.visible_containers(token)
-                if c.kind == "channel" and c.visibility in visibilities
-            ]
+            rows = self._listed(emulator, token, wanted, exclude_archived)
             return _page(rows, "channels", cursor, limit)
+
+        @router.get("/api/users.conversations")
+        def users_conversations(
+            response: Response,
+            user: str | None = None,
+            types: str = "public_channel",
+            exclude_archived: bool = False,
+            cursor: str | None = None,
+            limit: int = Query(default=100, ge=1, le=MAX_PAGE),
+            authorization: str | None = Header(default=None),
+        ) -> dict[str, Any]:
+            wanted = self._types(types)
+            scopes = [
+                f"{family}:read"
+                for kind, family in CONVERSATION_TYPES.items()
+                if kind in wanted
+            ]
+            token = self._admit(emulator, authorization, scopes, "read", response)
+            member = token.person
+            if user is not None:
+                member = next(
+                    (
+                        p.key
+                        for p in emulator.world.people
+                        if p.on(self.name) and self.handle(emulator, p.key) == user
+                    ),
+                    None,
+                )
+                if member is None:
+                    raise EmulatorError(404, "user_not_found", f"no user {user}")
+            if member is None:
+                raise EmulatorError(
+                    400, "user_not_found", "an app installation has no user"
+                )
+            rows = self._listed(emulator, token, wanted, exclude_archived, member)
+            return _page(rows, "channels", cursor, limit)
+
+        @router.get("/api/conversations.info")
+        def conversations_info(
+            response: Response,
+            channel: str,
+            authorization: str | None = Header(default=None),
+        ) -> dict[str, Any]:
+            token, found = self._conversation(
+                emulator, authorization, channel, "read", "read", response
+            )
+            return {"ok": True, "channel": self.channel(emulator, found, token)}
 
         @router.get("/api/conversations.history")
         def conversations_history(
@@ -391,7 +613,9 @@ class SlackFacade:
             _, found = self._conversation(
                 emulator, authorization, channel, "read", "read", response
             )
-            rows: list[Any] = [self.handle(emulator, m) for m in found.members]
+            rows: list[Any] = [
+                self.handle(emulator, m) for m in self.members(emulator, found)
+            ]
             return _page(rows, "members", cursor, limit)
 
         @router.get("/api/users.list")
@@ -404,8 +628,59 @@ class SlackFacade:
             token = self._admit(
                 emulator, authorization, ["users:read"], "read", response
             )
-            rows = [self.user(emulator, p, token) for p in emulator.world.people]
+            rows = [
+                self.user(emulator, p, token)
+                for p in emulator.world.people
+                if p.on(self.name)
+            ]
             return _page(rows, "members", cursor, limit)
+
+        @router.get("/api/usergroups.list")
+        def usergroups_list(
+            response: Response,
+            include_users: bool = False,
+            include_count: bool = False,
+            authorization: str | None = Header(default=None),
+        ) -> dict[str, Any]:
+            self._admit(emulator, authorization, ["usergroups:read"], "read", response)
+            created = calendar.timegm(emulator.world.start.utctimetuple())
+            groups: list[dict[str, Any]] = []
+            for group in emulator.world.user_groups:
+                item: dict[str, Any] = {
+                    "id": group.id,
+                    "team_id": emulator.world.installation.id,
+                    "is_usergroup": True,
+                    "name": group.name,
+                    "description": "",
+                    "handle": group.handle,
+                    "date_create": created,
+                    "prefs": {"channels": list(group.channels), "groups": []},
+                }
+                if include_count:
+                    item["user_count"] = len(group.members)
+                if include_users:
+                    item["users"] = [self.handle(emulator, m) for m in group.members]
+                groups.append(item)
+            return {"ok": True, "usergroups": groups}
+
+        @router.get("/api/usergroups.users.list")
+        def usergroups_users_list(
+            response: Response,
+            usergroup: str,
+            authorization: str | None = Header(default=None),
+        ) -> dict[str, Any]:
+            self._admit(emulator, authorization, ["usergroups:read"], "read", response)
+            group = next(
+                (g for g in emulator.world.user_groups if g.id == usergroup), None
+            )
+            if group is None:
+                raise EmulatorError(
+                    404, "no_such_subteam", f"no user group {usergroup}"
+                )
+            return {
+                "ok": True,
+                "users": [self.handle(emulator, m) for m in group.members],
+            }
 
         @router.post("/api/chat.postMessage")
         async def chat_post_message(
@@ -423,10 +698,12 @@ class SlackFacade:
             if not text or not text.strip():
                 raise EmulatorError(400, "no_text", "text is empty")
             found = self._find_channel(emulator, ref)
-            if found is None or not emulator.can_see(token, found):
+            if found is None or not self.can_see(emulator, token, found):
                 raise EmulatorError(404, "channel_not_found", f"no channel {ref}")
-            if token.person not in found.members:
+            if token.person not in self.members(emulator, found):
                 raise EmulatorError(403, "not_in_channel", f"not in {found.name}")
+            if found.archived_at(emulator.now()):
+                raise EmulatorError(403, "is_archived", f"{found.name} is archived")
             parent_id: str | None = None
             thread_ts = body.get("thread_ts")
             if thread_ts:
@@ -521,7 +798,7 @@ class SlackFacade:
                 f"<time>{view.created_at.strftime('%Y-%m-%d %H:%M UTC')}</time>"
                 f"{edited}<p>{html.escape(view.text)}</p></li>"
             )
-        title = f"#{channel.name}"
+        title = f"#{channel.name}" if channel.kind == "channel" else channel.name
         body = (
             f"<h1>{html.escape(title)}</h1>"
             f'<p class="where">{html.escape(emulator.world.installation.name)}</p>'
