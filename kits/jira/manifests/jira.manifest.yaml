@@ -7,7 +7,8 @@
 # Descriptions and comments are not vertices: the lander keeps each issue and
 # comment in the lake, and their text comes back through the `source_records`
 # push connector as SourceRecords attributed to their author's Agent, naming the
-# project, security level and comment visibility they are under.
+# project, security level and comment visibility they are under, with an
+# `about` edge to their issue.
 schema:
     metadata:
         name: jira
@@ -112,7 +113,11 @@ schema:
                 -   {name: created, type: DATETIME}
                 -   {name: updated, type: DATETIME}
                 -   {name: project_id, type: STRING}
-                -   {name: security_level_id, type: STRING}
+                -   name: security_level_id
+                    type: STRING
+                    description: >-
+                        The id of the issue's security level, unset for none; never a
+                        project key.
                 -   {name: parent_id, type: STRING}
                 identity: [issue_id]
                 secondary_identities:
@@ -148,6 +153,10 @@ schema:
                     exact_match: [http://www.w3.org/ns/prov#wasAttributedTo]
                 properties:
                 -   {name: role, type: STRING}
+            -   source: SourceRecord
+                target: Issue
+                relation: about
+                description: The record is a part of this issue.
             -   {source: Issue, target: Project, relation: inProject}
             -   {source: Issue, target: Agent, relation: reportedBy}
             -   {source: Issue, target: Agent, relation: assignedTo}
@@ -181,8 +190,8 @@ schema:
 
 ingestion_model:
     resources:
-    # The account always; the Agent only for a visible email (an Agent without
-    # one has no identity and is not written); `atlassian_id` is the accountId.
+    # The account always; the Agent only for a visible email (`identity_optional`:
+    # an app account or a hidden email has no Agent); `atlassian_id` is the accountId.
     -   name: users
         pipeline:
         -   vertex: JiraAccount
@@ -195,6 +204,7 @@ ingestion_model:
                 email: emailAddress
         -   vertex: Agent
             from: {agent_id: emailAddress, email: emailAddress, label: displayName, atlassian_id: accountId}
+            identity_optional: true
         -   edge: {from: JiraAccount, to: Agent, relation: accountOf}
 
     -   name: projects
@@ -399,7 +409,7 @@ ingestion_model:
     # One row per description section or comment, from graflo_sources: the author's
     # Agent is keyed by `author_key` (email) and gains `atlassian_id` from `author_id`;
     # the container names the record's project, security level and visibility,
-    # "" where Jira states none.
+    # "" where Jira states none; the subject is the record's issue, by id.
     -   name: source_records
         pipeline:
         -   vertex: SourceRecord
@@ -418,10 +428,15 @@ ingestion_model:
                 visibility_id: container.visibility_id
         -   vertex: Agent
             from: {agent_id: author_key, atlassian_id: author_id}
+            identity_optional: true
+        -   vertex: Issue
+            from: {issue_id: subject.key.issue_id}
+            lookup_only: true
         -   edge:
                 from: SourceRecord
                 to: Agent
                 relation: wasAttributedTo
+        -   edge: {from: SourceRecord, to: Issue, relation: about}
 
 bindings:
     connectors:

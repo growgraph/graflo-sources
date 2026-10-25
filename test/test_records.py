@@ -12,12 +12,19 @@ import pytest
 from pydantic import ValidationError
 
 from graflo_sources import records
-from graflo_sources.episodes import IntegrityError, build_episodes, read_text
+from graflo_sources.episodes import (
+    MAX_KNOWN,
+    Episode,
+    IntegrityError,
+    KnownEntity,
+    build_episodes,
+    read_text,
+)
 from graflo_sources.kit import Kit, ManifestEntry, PackInfo
 from graflo_sources.lake import MemoryLake
 from graflo_sources.lander import LandedRecord, canonical_bytes, lake_key
 from graflo_sources.paths import render_template, resolve_pointer
-from graflo_sources.records import build_source_records, text_hash
+from graflo_sources.records import RecordSubject, build_source_records, text_hash
 from graflo_sources.texts import TextsConfig
 
 AT = datetime(2026, 3, 2, 9, 0, tzinfo=UTC)
@@ -617,3 +624,187 @@ def test_units_of_one_resource_that_disagree_on_its_container_give_none() -> Non
     assert records.record_containers(_kit(texts_same), same, lake) == {
         ("issues", "1"): {"project_id": "P", "security_level_id": ""}
     }
+
+
+def _about_issues(description: dict[str, Any], comment: dict[str, Any]) -> TextsConfig:
+    """JOINED, each unit about its issue."""
+    raw = JOINED.model_dump(exclude_defaults=True)
+    first, second = raw["units"]
+    first["subject"] = description
+    second["subject"] = comment
+    return TextsConfig.model_validate(raw)
+
+
+SUBJECTED = _about_issues(
+    {"type": "Issue", "key": {"issue_id": "id"}, "label": "key"},
+    {"type": "Issue", "key": {"issue_id": "issue"}, "label": "key"},
+)
+
+OPEN_ISSUE = {
+    "id": "1",
+    "key": "OPS-1",
+    "body": "Open.",
+    "updated": "t0",
+    "reporter": "a",
+    "project": "P",
+    "security": None,
+}
+COMMENT = {
+    "issue": "1",
+    "id": "9",
+    "body": "Fine.",
+    "created": "t1",
+    "author": "a",
+    "project": "P",
+}
+
+
+def test_a_description_is_about_its_record_and_a_comment_about_its_joined_issue() -> (
+    None
+):
+    lake = MemoryLake()
+    landed = [
+        _row(lake, "issues", "1", OPEN_ISSUE),
+        _row(lake, "comments", "1:9", COMMENT),
+    ]
+    result = build_source_records(landed, SUBJECTED, lake)
+    assert result.skipped == []
+    subject = RecordSubject(vertex_type="Issue", key={"issue_id": "1"}, label="OPS-1")
+    # the comment's label is its issue's key, through the join
+    assert {r.source_record_id: r.subject for r in result.records} == {
+        "tracker:1": subject,
+        "tracker:1:9": subject,
+    }
+    dumped = result.records[1].model_dump(mode="json")["subject"]
+    assert dumped == {
+        "vertex_type": "Issue",
+        "key": {"issue_id": "1"},
+        "label": "OPS-1",
+    }
+
+
+@pytest.mark.parametrize("value", [None, "", {"id": "1"}, ["1"]])
+def test_an_unresolved_subject_key_gives_no_subject_never_a_skipped_unit(
+    value: Any,
+) -> None:
+    lake = MemoryLake()
+    texts = _about_issues(
+        {"type": "Issue", "key": {"issue_id": "id", "site": "site"}},
+        {"type": "Issue", "key": {"issue_id": "missing"}},
+    )
+    issue = {**OPEN_ISSUE, "site": value}
+    landed = [_row(lake, "issues", "1", issue), _row(lake, "comments", "1:9", COMMENT)]
+    result = build_source_records(landed, texts, lake)
+    assert result.skipped == []
+    assert {r.source_record_id: r.subject for r in result.records} == {
+        "tracker:1": None,
+        "tracker:1:9": None,
+    }
+
+
+def test_a_subject_label_that_does_not_resolve_is_none() -> None:
+    lake = MemoryLake()
+    texts = _about_issues(
+        {"type": "Issue", "key": {"issue_id": "id", "n": "n"}, "label": "title"},
+        {"type": "Issue", "key": {"issue_id": "issue"}},
+    )
+    landed = [
+        _row(lake, "issues", "1", {**OPEN_ISSUE, "n": 7}),
+        _row(lake, "comments", "1:9", COMMENT),
+    ]
+    by_id = {
+        r.source_record_id: r.subject
+        for r in build_source_records(landed, texts, lake).records
+    }
+    assert by_id["tracker:1"] == RecordSubject(
+        vertex_type="Issue", key={"issue_id": "1", "n": 7}
+    )
+    assert by_id["tracker:1:9"] == RecordSubject(
+        vertex_type="Issue", key={"issue_id": "1"}, label=None
+    )
+
+
+def test_every_section_of_a_unit_shares_its_subject() -> None:
+    lake = MemoryLake()
+    raw = TICKETS.model_dump(exclude_defaults=True)
+    raw["units"][0]["subject"] = {
+        "type": "Ticket",
+        "key": {"ticket_key": "key"},
+        "label": "fields.project",
+    }
+    texts = TextsConfig.model_validate(raw)
+    records = build_source_records([_landed(lake, TICKET)], texts, lake).records
+    sections = [r for r in records if r.unit == "description"]
+    assert len(sections) == 3
+    subject = RecordSubject(
+        vertex_type="Ticket", key={"ticket_key": "OPS-7"}, label="10001"
+    )
+    assert [r.subject for r in sections] == [subject] * 3
+    # the other unit declares none
+    assert [r.subject for r in records if r.unit == "summary"] == [None]
+
+
+@pytest.mark.parametrize(
+    "key", [{}, {"issue_id": ""}, {"issue_id": None}, {"issue_id": {"a": 1}}]
+)
+def test_a_record_subject_needs_a_set_key(key: dict[str, Any]) -> None:
+    with pytest.raises(ValidationError):
+        RecordSubject(vertex_type="Issue", key=key)
+
+
+def test_an_episode_knows_its_records_subject_and_none_without_one() -> None:
+    lake = MemoryLake()
+    landed = [
+        _row(lake, "issues", "1", OPEN_ISSUE),
+        _row(lake, "comments", "1:9", COMMENT),
+    ]
+    episodes = build_episodes(
+        build_source_records(landed, SUBJECTED, lake).records, lake
+    )
+    known = KnownEntity(
+        vertex_type="Issue", key={"issue_id": "1"}, role="subject", label="OPS-1"
+    )
+    assert {e.source_id: e.known for e in episodes} == {
+        "tracker:1": [known],
+        "tracker:1:9": [known],
+    }
+    plain = build_episodes(build_source_records(landed, JOINED, lake).records, lake)
+    assert [e.known for e in plain] == [[], []]
+
+
+def _known(n: int, role: str = "mentioned") -> KnownEntity:
+    return KnownEntity(vertex_type="Issue", key={"issue_id": str(n)}, role=role)
+
+
+def _episode(*known: KnownEntity) -> Episode:
+    return Episode(text="x", source_id="s", known=list(known))
+
+
+def test_an_episode_knows_at_most_eight_distinct_entities() -> None:
+    assert len(_episode(*(_known(n) for n in range(MAX_KNOWN))).known) == 8
+    with pytest.raises(ValidationError, match="at most 8"):
+        _episode(*(_known(n) for n in range(MAX_KNOWN + 1)))
+    # the same entity twice, whatever its role
+    with pytest.raises(ValidationError, match="same type and key"):
+        _episode(_known(1, "subject"), _known(1))
+    other = KnownEntity(vertex_type="Project", key={"issue_id": "1"}, role="subject")
+    assert len(_episode(_known(1), other).known) == 2
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"vertex_type": "", "key": {"id": "1"}, "role": "subject"},
+        {"vertex_type": "Issue", "key": {}, "role": "subject"},
+        {"vertex_type": "Issue", "key": {"id": ""}, "role": "subject"},
+        {"vertex_type": "Issue", "key": {"id": None}, "role": "subject"},
+        {"vertex_type": "Issue", "key": {"id": "1"}, "role": "Subject"},
+        {"vertex_type": "Issue", "key": {"id": "1"}, "role": "about-1"},
+        {"vertex_type": "Issue", "key": {"id": "1"}, "role": "subject", "x": 1},
+    ],
+)
+def test_a_known_entity_is_typed_keyed_and_has_a_snake_case_role(
+    fields: dict[str, Any],
+) -> None:
+    with pytest.raises(ValidationError):
+        KnownEntity.model_validate(fields)

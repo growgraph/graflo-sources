@@ -24,18 +24,44 @@ from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from .kit import Kit
 from .lake import Lake
 from .lander import HASH_CHARS, LandedRecord, key_part
 from .paths import get_path, lookup, path_pointer, pointer, render_template
 from .render import blocks, join, sections
-from .texts import NONE, JoinSpec, TextsConfig, TextUnitSpec
+from .texts import NONE, JoinSpec, SubjectSpec, TextsConfig, TextUnitSpec
 
 ISO_FORMAT = "%Y-%m-%dT%H:%M:%S.%fZ"
 
 JsonScalar = str | int | float | bool | None
+
+#: A value of an identity field: a scalar, never ``None`` or ``""``.
+KeyValue = str | int | float | bool
+
+
+class RecordSubject(BaseModel):
+    """The vertex a record is about, by its identity.
+
+    Attributes:
+        vertex_type: Vertex type of the subject.
+        key: Identity field -> value; every value set and non-empty.
+        label: A display label; ``None`` when the kit declares none or it is unset.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    vertex_type: str = Field(min_length=1)
+    key: dict[str, KeyValue] = Field(min_length=1)
+    label: str | None = None
+
+    @field_validator("key")
+    @classmethod
+    def _key_values_set(cls, value: dict[str, KeyValue]) -> dict[str, KeyValue]:
+        if any(v == "" for v in value.values()):
+            raise ValueError("subject key values cannot be empty")
+        return value
 
 
 class SourceRecordRecord(BaseModel):
@@ -67,6 +93,8 @@ class SourceRecordRecord(BaseModel):
         unit: The text unit kind in ``texts.yaml``.
         resource: The resource the record was landed for.
         metadata: Fields the kit declares for the episode's metadata.
+        subject: The vertex the unit is about, from its ``subject``; ``None``
+            when the kit declares none or a key path does not resolve.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -88,6 +116,7 @@ class SourceRecordRecord(BaseModel):
     unit: str
     resource: str
     metadata: dict[str, JsonScalar] = Field(default_factory=dict)
+    subject: RecordSubject | None = None
 
 
 class SkippedUnit(BaseModel):
@@ -321,6 +350,29 @@ def _container(spec: TextUnitSpec, scopes: tuple[Any, ...]) -> dict[str, str]:
     return found
 
 
+def _key_value(value: Any) -> KeyValue | None:
+    if isinstance(value, (str, int, float, bool)) and value != "":
+        return value
+    return None
+
+
+def _subject(spec: SubjectSpec | None, scopes: tuple[Any, ...]) -> RecordSubject | None:
+    """The unit's subject, or ``None`` when a key path does not resolve."""
+    if spec is None:
+        return None
+    key: dict[str, KeyValue] = {}
+    for field, path in spec.key.items():
+        value = _key_value(lookup(path, *scopes))
+        if value is None:
+            return None
+        key[field] = value
+    label = None
+    if spec.label is not None:
+        found = _key_value(lookup(spec.label, *scopes))
+        label = None if found is None else str(found)
+    return RecordSubject(vertex_type=spec.type, key=key, label=label)
+
+
 def _build_units(
     spec: TextUnitSpec,
     item: dict[str, Any],
@@ -371,6 +423,7 @@ def _build_units(
         if value is None or isinstance(value, (str, int, float, bool)):
             metadata[path] = value
     written_at = _written_at(_scalar(spec.written_at, *scopes), spec.written_at_format)
+    subject = _subject(spec.subject, scopes)
     built: list[SourceRecordRecord] = []
     for index, (anchor, text) in enumerate(texts):
         if not spec.rendered:
@@ -402,6 +455,7 @@ def _build_units(
                 unit=spec.name,
                 resource=landed.resource,
                 metadata=metadata,
+                subject=subject,
             )
         )
     return built

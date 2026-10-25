@@ -367,6 +367,53 @@ def test_records_and_issues_land_on_the_persons_agent(
     assert person["atlassian_id"] == user["accountId"]
 
 
+def test_every_record_is_about_its_issue_and_its_episode_knows_it(
+    jira_kit: Kit, live_emulator: LiveEmulator
+) -> None:
+    lake = MemoryLake()
+    landed = _land(jira_kit, live_emulator, lake, "jira-emu-ann")
+    records = build_source_records(landed.records, jira_kit.texts, lake).records
+    model = jira_kit.manifest().require_ingestion_model()
+    resource = model.fetch_resource("source_records")
+    issues = {
+        r.record_id: r.record["key"]
+        for r in landed.records
+        if r.resource == "issues" and r.record is not None
+    }
+    assert records
+    for record in records:
+        issue = record.thread_id.removeprefix("jira:")
+        assert record.subject is not None
+        assert record.subject.model_dump() == {
+            "vertex_type": "Issue",
+            "key": {"issue_id": issue},
+            "label": issues[issue],
+        }
+        cast = resource.cast_document(record.model_dump(mode="json")).entities
+        ((source, target, _),) = cast[("SourceRecord", "Issue", "about")]
+        assert source["source_record_id"] == record.source_record_id
+        assert target == {"issue_id": issue}
+        # a reference to the issue, never a write of it
+        assert "Issue" not in cast
+    # a record without a subject writes no edge
+    bare = records[0].model_copy(update={"subject": None})
+    cast = resource.cast_document(bare.model_dump(mode="json")).entities
+    assert ("SourceRecord", "Issue", "about") not in cast
+    assert "SourceRecord" in cast
+
+    episodes = build_episodes(records, lake)
+    assert len(episodes) == len(records)
+    for episode in episodes:
+        issue = episode.source_id.removeprefix("jira:").split(":")[0].split("#")[0]
+        (known,) = episode.known
+        assert (known.vertex_type, known.key, known.role, known.label) == (
+            "Issue",
+            {"issue_id": issue},
+            "subject",
+            issues[issue],
+        )
+
+
 def test_a_link_type_the_kit_does_not_map_writes_no_edge(jira_kit: Kit) -> None:
     model = jira_kit.manifest().require_ingestion_model()
     issue = {

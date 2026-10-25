@@ -62,7 +62,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   membership edges carry `seen_at` and their containers a `*_seen_at` stamp of the same run.
 - `build_source_records()` emits each unit once, as read last.
 - `S3Lake`: a `403` read is unknown, not absent; `409` is compared again; `LakeAccessError`.
+- Jira kit: an account or author without a visible email writes no `Agent` and no edge to one,
+  and is not reported as a keyless document (needs graflo 1.22.0).
+- `texts.yaml`: a unit declares its `subject` (vertex type, key paths, label); records carry it,
+  and episodes carry it as a `known` entity with role `subject`. The Slack and Jira kits write
+  `SourceRecord -postedIn-> Channel` and `SourceRecord -about-> Issue`.
 
 ### Changed
 
-- Requires graflo 1.20.0 or later.
+- Requires graflo 1.22.0 or later.

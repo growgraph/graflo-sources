@@ -36,7 +36,8 @@ people:
 # is its parent's, as Jira returns it), and for a comment its visibility: a
 # group by its id, a role by its id, found by name among the project roles.
 # "" is no level, no visibility; a description has no visibility, so it shares
-# its container with the issue's unrestricted comments.
+# its container with the issue's unrestricted comments. Every unit is about its
+# issue, by id, labelled by its key.
 units:
 -   name: description
     resource: issues
@@ -54,6 +55,7 @@ units:
     split: headings
     permalink: "{base_url}/browse/{key}"
     metadata: [key]
+    subject: {type: Issue, key: {issue_id: id}, label: key}
 
 -   name: comment
     resource: comments
@@ -73,3 +75,4 @@ units:
     format: html
     permalink: "{base_url}/browse/{key}?focusedCommentId={id}"
     metadata: [key]
+    subject: {type: Issue, key: {issue_id: issue}, label: key}

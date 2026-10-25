@@ -2,7 +2,7 @@
 
 A text unit names a resource, optionally a list inside each of its records
 (one unit per item), the field holding the text, and the fields that give the
-unit its id, time, author, thread and native container. Paths resolve on the
+unit its id, time, author, thread, native container and subject. Paths resolve on the
 item first, then on the record, then on its joined records.
 """
 
@@ -102,6 +102,28 @@ class JoinSpec(_Model):
     when: dict[str, JsonScalar] = Field(default_factory=dict)
 
 
+class SubjectSpec(_Model):
+    """The record a unit is about: the vertex its text belongs to.
+
+    Attributes:
+        type: Vertex type of the subject, as the kit's schema names it.
+        key: Identity field -> path of its value; a unit where one does not
+            resolve to a non-empty scalar has no subject.
+        label: Path of a display label; optional.
+    """
+
+    type: str = Field(min_length=1)
+    key: dict[str, str] = Field(min_length=1)
+    label: str | None = None
+
+    @field_validator("key")
+    @classmethod
+    def _key_paths(cls, value: dict[str, str]) -> dict[str, str]:
+        if not all(field and path for field, path in value.items()):
+            raise ValueError("subject key fields and paths cannot be empty")
+        return value
+
+
 class TextUnitSpec(_Model):
     """One kind of text unit in a provider's records.
 
@@ -142,6 +164,8 @@ class TextUnitSpec(_Model):
             the reason recorded.
         join: Other landed records the unit's paths resolve on, in order, after
             the item and the record.
+        subject: The record the unit is about; its paths resolve like
+            ``metadata``. ``None`` declares none.
     """
 
     name: str = Field(min_length=1)
@@ -162,6 +186,7 @@ class TextUnitSpec(_Model):
     skip_when_same: tuple[str, str] | None = None
     skip_if: dict[str, list[JsonScalar]] = Field(default_factory=dict)
     join: list[JoinSpec] = Field(default_factory=list)
+    subject: SubjectSpec | None = None
 
     @field_validator("container", mode="before")
     @classmethod

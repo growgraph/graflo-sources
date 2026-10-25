@@ -6,7 +6,7 @@
 # user group members (`inGroup`). Messages are not vertices: the lander keeps
 # each one in the lake, and it comes back through the `source_records` push
 # connector as a SourceRecord attributed to its author's Agent, naming the
-# conversation it was posted in.
+# conversation it was posted in, with a `postedIn` edge to it.
 schema:
     metadata:
         name: slack
@@ -99,6 +99,10 @@ schema:
                     exact_match: [http://www.w3.org/ns/prov#wasAttributedTo]
                 properties:
                 -   {name: role, type: STRING}
+            -   source: SourceRecord
+                target: Channel
+                relation: postedIn
+                description: The message was posted in this channel.
             -   {source: SlackAccount, target: Agent, relation: accountOf}
             # A membership as of the run that landed it: it holds while its
             # `seen_at` equals its container's `members_seen_at`.
@@ -187,7 +191,7 @@ ingestion_model:
 
     # One row per message, from graflo_sources: the author's Agent is keyed by
     # `author_key` (email) and gains `slack_id` from `author_id`; `channel_id` is
-    # the record's native container.
+    # the record's native container, and the subject its conversation.
     -   name: source_records
         pipeline:
         -   vertex: SourceRecord
@@ -203,10 +207,14 @@ ingestion_model:
                 channel_id: container.channel_id
         -   vertex: Agent
             from: {agent_id: author_key, slack_id: author_id}
+        -   vertex: Channel
+            from: {channel_id: subject.key.channel_id}
+            lookup_only: true
         -   edge:
                 from: SourceRecord
                 to: Agent
                 relation: wasAttributedTo
+        -   edge: {from: SourceRecord, to: Channel, relation: postedIn}
 
 bindings:
     connectors:

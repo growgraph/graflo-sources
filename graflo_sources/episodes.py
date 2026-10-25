@@ -1,9 +1,11 @@
 """Episodes: SourceRecord records plus lake reads, in SchemaCast's episode shape.
 
-An episode is ``text, source_id, reference_time, metadata, context``; context
-holds up to ``context_window`` earlier units of the same thread, oldest first,
-drawn from the same native container only. The container is in the metadata as
-``container.<name>`` keys, so every metadata value stays a scalar.
+An episode is ``text, source_id, reference_time, metadata, context, known``;
+context holds up to ``context_window`` earlier units of the same thread, oldest
+first, drawn from the same native container only. The container is in the
+metadata as ``container.<name>`` keys, so every metadata value stays a scalar.
+``known`` names the entities the text is known to concern: its record's subject,
+with role ``subject``.
 """
 
 from __future__ import annotations
@@ -12,11 +14,14 @@ import json
 from collections.abc import Iterable
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from .lake import Lake
 from .paths import resolve_pointer
-from .records import JsonScalar, SourceRecordRecord, text_hash
+from .records import JsonScalar, KeyValue, SourceRecordRecord, text_hash
+
+#: The most known entities one episode carries.
+MAX_KNOWN = 8
 
 
 class IntegrityError(RuntimeError):
@@ -32,8 +37,39 @@ class ContextItem(BaseModel):
     text: str
 
 
+class KnownEntity(BaseModel):
+    """An entity the text is known to concern, by its identity.
+
+    Attributes:
+        vertex_type: Vertex type of the entity.
+        key: Identity field -> value; every value set and non-empty.
+        role: How the text relates to it: ``subject`` for the record it is
+            about.
+        label: A display label, if known.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    vertex_type: str = Field(min_length=1)
+    key: dict[str, KeyValue] = Field(min_length=1)
+    role: str = Field(pattern=r"^[a-z][a-z_]*$")
+    label: str | None = None
+
+    @field_validator("key")
+    @classmethod
+    def _key_values_set(cls, value: dict[str, KeyValue]) -> dict[str, KeyValue]:
+        if any(v == "" for v in value.values()):
+            raise ValueError("known entity key values cannot be empty")
+        return value
+
+
 class Episode(BaseModel):
-    """One text to cast, with where it came from."""
+    """One text to cast, with where it came from.
+
+    Attributes:
+        known: Entities the text is known to concern; at most
+            :data:`MAX_KNOWN`, no two with the same type and key.
+    """
 
     model_config = ConfigDict(extra="forbid")
 
@@ -42,6 +78,19 @@ class Episode(BaseModel):
     reference_time: str | None = None
     metadata: dict[str, JsonScalar] = Field(default_factory=dict)
     context: list[ContextItem] = Field(default_factory=list)
+    known: list[KnownEntity] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _known_distinct(self) -> Episode:
+        if len(self.known) > MAX_KNOWN:
+            raise ValueError(f"at most {MAX_KNOWN} known entities")
+        seen = [
+            (k.vertex_type, tuple(sorted(k.key.items(), key=lambda kv: kv[0])))
+            for k in self.known
+        ]
+        if len(set(seen)) != len(seen):
+            raise ValueError("two known entities with the same type and key")
+        return self
 
 
 def read_text(lake: Lake, record: SourceRecordRecord) -> str:
@@ -86,13 +135,28 @@ def _metadata(record: SourceRecordRecord) -> dict[str, JsonScalar]:
     }
 
 
+def _known(record: SourceRecordRecord) -> list[KnownEntity]:
+    subject = record.subject
+    if subject is None:
+        return []
+    return [
+        KnownEntity(
+            vertex_type=subject.vertex_type,
+            key=subject.key,
+            role="subject",
+            label=subject.label,
+        )
+    ]
+
+
 def build_episodes(
     records: Iterable[SourceRecordRecord],
     lake: Lake,
     *,
     context_window: int = 0,
 ) -> list[Episode]:
-    """One episode per record, ordered by thread and time.
+    """One episode per record, ordered by thread and time; a record's subject
+    is the episode's one ``known`` entity, role ``subject``.
 
     Args:
         records: SourceRecord records; when a unit appears in several versions,
@@ -137,6 +201,7 @@ def build_episodes(
                     reference_time=unit.written_at,
                     metadata=_metadata(unit),
                     context=context,
+                    known=_known(unit),
                 )
             )
     return episodes

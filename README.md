@@ -31,8 +31,11 @@ uv sync --group dev --extra emulator
 2. **Records.** `build_source_records()` reads the landed records back from the lake and emits one
    SourceRecord record per text unit declared in `texts.yaml`: `source_record_id`, `source_uri`
    (the provider permalink), `lake_key` and `lake_pointer`, `media_type`, `content_hash`,
-   `retrieved_at`, `author_id`, `author_key`, `role`, `thread_id`, `container`. The kit manifest
-   lands them through its `source_records` push connector as `SourceRecord` and `wasAttributedTo`.
+   `retrieved_at`, `author_id`, `author_key`, `role`, `thread_id`, `container`, `subject`. The kit
+   manifest lands them through its `source_records` push connector as `SourceRecord` and
+   `wasAttributedTo`. `subject` is the vertex the unit is about: `vertex_type`, `key` (identity
+   field -> value) and `label`; `None` when the kit declares none or a key path does not resolve.
+   A manifest reaches it as `subject.key.<field>`; a record without one writes no edge to it.
    `container` is the unit's native access container, name -> the provider's immutable id (a Slack
    conversation; a Jira project, security level and comment visibility), `""` where the provider
    states no restriction. A unit whose required id does not resolve is skipped and reported, never
@@ -41,7 +44,9 @@ uv sync --group dev --extra emulator
 3. **Episodes.** `build_episodes()` reads each text from the lake, checks it against
    `content_hash`, and attaches up to `context_window` earlier units of the same thread and the same
    container. Episodes have SchemaCast's shape: `text, source_id, reference_time, metadata,
-   context`; the container is in `metadata` as `container.<name>` keys.
+   context, known`; the container is in `metadata` as `container.<name>` keys. `known` lists the
+   entities the text is known to concern (`vertex_type`, `key`, `role`, `label`; at most 8, no two
+   with the same type and key): the record's subject, with role `subject`.
 
 Kits ingest each provider's access data as it states it -- accounts, memberships, roles, grants,
 security levels -- as graph elements of their manifests. They compute no access decision.
@@ -96,6 +101,7 @@ units:
     join:                            # optional: other landed records paths read, in order
       - {resource: containers, by: container}
       - {name: role, resource: roles, by: visibility.value, match: name, when: {visibility.type: role}}
+    subject: {type: Container, key: {container_id: container}, label: name}   # optional
 people:                              # optional: author id -> person key, as `author_key`
   resource: people
   id: id
@@ -109,7 +115,9 @@ applies but finds no record skips the unit. A container path may be a list, trie
 container id is a scalar, not empty, not `-` and not padded; `none_without` makes it `""` where
 that path holds null or nothing, and required where it holds a restriction. An absent key skips the
 unit, unless `none_when: unset` says the provider leaves the key out for no restriction. A unit
-landed several times (re-pulled, edited, moved) is emitted once, as read last.
+landed several times (re-pulled, edited, moved) is emitted once, as read last. A `subject` names
+the record the unit is about: a vertex type, identity field -> path, and an optional label path;
+where a key path holds no scalar the record has no subject, and is still emitted.
 
 ### Formats and sections
 
@@ -142,7 +150,7 @@ DMs, archived ones too), per conversation `conversations.members` and `conversat
 Agent; conversations are `Channel`s (`channel_id`, `name`, `is_private`, `is_im`, `is_mpim`,
 `is_archived`, `is_general`); current members are `memberOf` edges, user group members `inGroup`.
 Every message and reply is one SourceRecord (`slack:<channel>:<ts>`, `channel_id` its container),
-attributed to its author's `Agent`; Slack's own messages (joins, leaves, conversions) are skipped. A
+attributed to its author's `Agent` and `postedIn` its `Channel`; Slack's own messages (joins, leaves, conversions) are skipped. A
 message edited after it was landed is not read again: the watermark is on `ts`. The token reads what
 its user may, so the landing covers exactly that user's visibility: another user's DM is never
 landed. A bot token fails on a public channel it is not in (`not_in_channel`). Stamps:
@@ -188,7 +196,7 @@ priority, type, times, `project_id`, `security_level_id`, `parent_id`) carry `in
 
 Each description section and each comment is one SourceRecord in the issue's thread
 (`jira:<issue id>#<anchor>`, `jira:<issue id>:<comment id>`, the key in `metadata`), rendered from
-HTML, with the browse URL as permalink; ids do not change when an issue moves. A description is
+HTML, with the browse URL as permalink, `about` its `Issue`; ids do not change when an issue moves. A description is
 written as of the issue's `created`, its sections in document order. Its container is
 `project_id`, `security_level_id` (a sub-task's is its parent's), `visibility_type` (`group`,
 `role`) and `visibility_id` (the group's id, or the role's id found by name among the roles), `""`

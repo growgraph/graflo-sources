@@ -22,7 +22,8 @@ people:
 # is a unit of history only; a reply also sent to the channel comes back from
 # both and is one unit. Slack's own messages (joins, leaves, renames,
 # conversions, archiving, pins) are no text; other subtypes (bot messages, file
-# shares, /me, thread broadcasts) are. Each unit's container is its conversation.
+# shares, /me, thread broadcasts) are. Each unit's container is its conversation,
+# and so is its subject.
 units:
 -   name: message
     resource: history
@@ -36,6 +37,7 @@ units:
     format: plain
     permalink: "{base_url}/archives/{channel}/p{ts|digits}"
     metadata: [channel, thread_ts]
+    subject: {type: Channel, key: {channel_id: channel}}
     skip_if: &system
         subtype:
         -   channel_join
@@ -70,5 +72,6 @@ units:
     format: plain
     permalink: "{base_url}/archives/{channel}/p{ts|digits}?thread_ts={thread_ts}&cid={channel}"
     metadata: [channel, thread_ts]
+    subject: {type: Channel, key: {channel_id: channel}}
     skip_when_same: [ts, thread_ts]
     skip_if: *system

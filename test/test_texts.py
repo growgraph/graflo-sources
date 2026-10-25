@@ -106,3 +106,36 @@ def test_html_and_markdown_units_are_rendered_and_point_at_plain_text() -> None:
     assert html.rendered and not html.sectioned
     assert split.rendered and split.sectioned
     assert {u.media_type for u in texts.units} == {"text/plain"}
+
+
+def test_a_unit_declares_its_subject_by_type_key_paths_and_label() -> None:
+    subject = {"type": "Issue", "key": {"issue_id": "id"}, "label": "key"}
+    (spec,) = TextsConfig.model_validate(
+        {"provider": "example", "units": [{**UNIT, "subject": subject}]}
+    ).units
+    assert spec.subject is not None
+    assert (spec.subject.type, spec.subject.key, spec.subject.label) == (
+        "Issue",
+        {"issue_id": "id"},
+        "key",
+    )
+    (bare,) = TextsConfig.model_validate({"provider": "example", "units": [UNIT]}).units
+    assert bare.subject is None
+
+
+@pytest.mark.parametrize(
+    "subject",
+    [
+        {"type": "", "key": {"issue_id": "id"}},
+        {"type": "Issue", "key": {}},
+        {"type": "Issue"},
+        {"type": "Issue", "key": {"issue_id": ""}},
+        {"type": "Issue", "key": {"": "id"}},
+        {"type": "Issue", "key": {"issue_id": "id"}, "role": "subject"},
+    ],
+)
+def test_a_subject_needs_a_type_and_a_non_empty_key(subject: dict) -> None:
+    with pytest.raises(ValidationError):
+        TextsConfig.model_validate(
+            {"provider": "example", "units": [{**UNIT, "subject": subject}]}
+        )

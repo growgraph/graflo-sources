@@ -314,6 +314,50 @@ def test_source_records_land_through_the_push_resource_on_the_persons_agent(
     assert person["agent_id"] == person["email"] == user["profile"]["email"]
 
 
+def test_every_message_is_posted_in_its_conversation_and_its_episode_knows_it(
+    slack_kit: Kit, live_emulator: LiveEmulator
+) -> None:
+    lake = MemoryLake()
+    landed = _land(slack_kit, live_emulator, lake, "xoxp-emu-ann")
+    records = build_source_records(landed.records, slack_kit.texts, lake).records
+    model = slack_kit.manifest().require_ingestion_model()
+    resource = model.fetch_resource("source_records")
+    assert {r.unit for r in records} == {"message", "reply"}
+    posted_in: set[str] = set()
+    for record in records:
+        channel = record.container["channel_id"]
+        assert record.subject is not None
+        assert record.subject.model_dump() == {
+            "vertex_type": "Channel",
+            "key": {"channel_id": channel},
+            "label": None,
+        }
+        cast = resource.cast_document(record.model_dump(mode="json")).entities
+        ((source, target, _),) = cast[("SourceRecord", "Channel", "postedIn")]
+        assert source["source_record_id"] == record.source_record_id
+        assert target == {"channel_id": channel}
+        # a reference to the conversation, never a write of it
+        assert "Channel" not in cast
+        posted_in.add(channel)
+    assert posted_in <= ANNS and SUPPORT in posted_in
+    # a record without a subject writes no edge
+    bare = records[0].model_copy(update={"subject": None})
+    cast = resource.cast_document(bare.model_dump(mode="json")).entities
+    assert ("SourceRecord", "Channel", "postedIn") not in cast
+    assert "SourceRecord" in cast
+
+    by_id = {r.source_record_id: r for r in records}
+    for episode in build_episodes(records, lake):
+        (known,) = episode.known
+        channel = by_id[episode.source_id].container["channel_id"]
+        assert (known.vertex_type, known.key, known.role, known.label) == (
+            "Channel",
+            {"channel_id": channel},
+            "subject",
+            None,
+        )
+
+
 def test_episodes_carry_the_threads_earlier_messages(
     slack_kit: Kit, live_emulator: LiveEmulator
 ) -> None:
