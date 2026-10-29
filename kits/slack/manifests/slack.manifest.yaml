@@ -55,7 +55,10 @@ schema:
                     (`is_im`) or a group DM (`is_mpim`).
                 properties:
                 -   {name: channel_id, type: STRING}
-                -   {name: name, type: STRING}
+                -   name: name
+                    type: STRING
+                    semantics:
+                        iri: https://schema.org/name
                 -   {name: is_private, type: BOOL}
                 -   {name: is_im, type: BOOL}
                 -   {name: is_mpim, type: BOOL}
@@ -67,8 +70,14 @@ schema:
                 description: A user group; a mention handle that grants no access.
                 properties:
                 -   {name: usergroup_id, type: STRING}
-                -   {name: handle, type: STRING}
-                -   {name: name, type: STRING}
+                -   name: handle
+                    type: STRING
+                    semantics:
+                        iri: http://www.w3.org/2004/02/skos/core#notation
+                -   name: name
+                    type: STRING
+                    semantics:
+                        iri: https://schema.org/name
                 -   {name: members_seen_at, type: STRING}
                 identity: [usergroup_id]
             -   name: SourceRecord

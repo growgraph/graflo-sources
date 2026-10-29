@@ -26,7 +26,10 @@ schema:
                 description: A channel; its visibility and members decide who may read it.
                 properties:
                 -   {name: container_id, type: STRING}
-                -   {name: name, type: STRING}
+                -   name: name
+                    type: STRING
+                    semantics:
+                        iri: https://schema.org/name
                 -   {name: kind, type: STRING}
                 -   {name: visibility, type: STRING}
                 identity: [container_id]

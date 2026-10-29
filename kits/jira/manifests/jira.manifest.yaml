@@ -47,21 +47,33 @@ schema:
                 description: A site group, keyed by its immutable id.
                 properties:
                 -   {name: group_id, type: STRING}
-                -   {name: name, type: STRING}
+                -   name: name
+                    type: STRING
+                    semantics:
+                        iri: https://schema.org/name
                 -   {name: members_seen_at, type: STRING}
                 identity: [group_id]
             -   name: ApplicationRole
                 description: Product access, held through groups.
                 properties:
-                -   {name: key, type: STRING}
-                -   {name: name, type: STRING}
+                -   name: key
+                    type: STRING
+                    semantics:
+                        iri: http://www.w3.org/2004/02/skos/core#notation
+                -   name: name
+                    type: STRING
+                    semantics:
+                        iri: https://schema.org/name
                 -   {name: groups_seen_at, type: STRING}
                 identity: [key]
             -   name: ProjectRole
                 description: A project role; its actors are set per project.
                 properties:
                 -   {name: role_id, type: INT}
-                -   {name: name, type: STRING}
+                -   name: name
+                    type: STRING
+                    semantics:
+                        iri: https://schema.org/name
                 identity: [role_id]
             -   name: PermissionGrant
                 description: >-
@@ -78,7 +90,10 @@ schema:
                 description: An issue security level; an issue at it is read by its members only.
                 properties:
                 -   {name: level_id, type: STRING}
-                -   {name: name, type: STRING}
+                -   name: name
+                    type: STRING
+                    semantics:
+                        iri: https://schema.org/name
                 -   {name: members_seen_at, type: STRING}
                 identity: [level_id]
             -   name: LevelMember
@@ -92,8 +107,14 @@ schema:
                 description: A Jira project; its browse permission decides who reads its issues.
                 properties:
                 -   {name: project_id, type: STRING}
-                -   {name: key, type: STRING}
-                -   {name: name, type: STRING}
+                -   name: key
+                    type: STRING
+                    semantics:
+                        iri: http://www.w3.org/2004/02/skos/core#notation
+                -   name: name
+                    type: STRING
+                    semantics:
+                        iri: https://schema.org/name
                 -   {name: lead_account_id, type: STRING}
                 -   {name: actors_seen_at, type: STRING}
                 -   {name: grants_seen_at, type: STRING}
@@ -104,9 +125,15 @@ schema:
                     A Jira issue, keyed by its immutable id; its key changes when the
                     issue moves, and finds it as the `issue_key` identity.
                 properties:
-                -   {name: key, type: STRING}
+                -   name: key
+                    type: STRING
+                    semantics:
+                        iri: http://www.w3.org/2004/02/skos/core#notation
                 -   {name: issue_id, type: STRING}
-                -   {name: summary, type: STRING}
+                -   name: summary
+                    type: STRING
+                    semantics:
+                        iri: https://schema.org/name
                 -   {name: status, type: STRING}
                 -   {name: priority, type: STRING}
                 -   {name: issue_type, type: STRING}

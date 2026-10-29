@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Kit field semantics**: Jira issue, project and application-role keys are grounded as
+  `skos:notation`, and the names of issues (`summary`), projects, groups, roles, security
+  levels, Slack channels and user groups as `schema:name`; a Slack user group's handle is a
+  notation.
 - **Kits** in pack format 1.0 under `kits/<provider>/`, each with a `texts.yaml`; `kits/example/`
   reads the emulator's generic façade.
 - **Lander** (`graflo_sources.lander.land`): reads a kit's API connectors through GraFlo's
