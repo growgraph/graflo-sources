@@ -40,7 +40,9 @@ uv sync --group dev --extra emulator
    conversation; a Jira project, security level and comment visibility), `""` where the provider
    states no restriction. A unit whose required id does not resolve is skipped and reported, never
    emitted. `record_containers()` gives each landed record of a content resource (one with a
-   whole-record unit, `Kit.content_resources`) its unit's container, or `None`.
+   whole-record unit, `Kit.content_resources`) its unit's container, each record of a resource
+   whose record spec declares a `container` that one, read on the record alone
+   (`Kit.contained_resources`), or `None` where it does not resolve.
 3. **Episodes.** `build_episodes()` reads each text from the lake, checks it against
    `content_hash`, and attaches up to `context_window` earlier units of the same thread and the same
    container. Episodes have SchemaCast's shape: `text, source_id, reference_time, metadata,
@@ -77,6 +79,7 @@ version: "1"
 provider: example                    # prefix of unit ids
 records:                             # how the lander names each resource's records
   messages: {id: [container, id]}
+  containers: {id: [id], container: {container_id: id}}   # optional: a record's own container
 units:
   - name: message
     resource: messages

@@ -10,10 +10,18 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    field_validator,
+    model_validator,
+)
 
 from .paths import TEMPLATE_FILTERS, template_filters
 from .render import Format
@@ -26,17 +34,6 @@ MEDIA_TYPE = "text/plain"
 
 class _Model(BaseModel):
     model_config = ConfigDict(extra="forbid")
-
-
-class RecordSpec(_Model):
-    """How the lander names a resource's records.
-
-    Attributes:
-        id: Fields joined with ``:`` into the record id under which the record
-            is landed.
-    """
-
-    id: list[str] = Field(default_factory=lambda: ["id"], min_length=1)
 
 
 #: A container value meaning the provider states no restriction of that kind.
@@ -79,6 +76,48 @@ class ContainerPath(_Model):
     def paths(self) -> list[str]:
         """The paths tried, in order."""
         return [self.path] if isinstance(self.path, str) else list(self.path)
+
+
+def _path_shorthand(value: object) -> object:
+    """A container whose ids are bare paths, as :class:`ContainerPath` specs."""
+    if isinstance(value, dict):
+        return {
+            key: {"path": item} if isinstance(item, (str, list)) else item
+            for key, item in value.items()
+        }
+    return value
+
+
+def _container_keys(value: dict[str, ContainerPath]) -> dict[str, ContainerPath]:
+    bad = sorted(key for key in value if not _CONTAINER_KEY.match(key))
+    if bad:
+        raise ValueError(f"container names must be snake_case: {', '.join(bad)}")
+    return value
+
+
+#: A native container: snake_case name -> where its id is; a bare path is short
+#: for ``{path: ...}``.
+Container = Annotated[
+    dict[str, ContainerPath],
+    BeforeValidator(_path_shorthand),
+    AfterValidator(_container_keys),
+]
+
+
+class RecordSpec(_Model):
+    """How the lander names a resource's records, and their native container.
+
+    Attributes:
+        id: Fields joined with ``:`` into the record id under which the record
+            is landed.
+        container: The native access container of each record: name -> where
+            its immutable provider id is, read on the record alone. Empty for a
+            resource whose records have none of their own, or whose container
+            its whole-record text unit gives.
+    """
+
+    id: list[str] = Field(default_factory=lambda: ["id"], min_length=1)
+    container: Container = Field(default_factory=dict)
 
 
 class JoinSpec(_Model):
@@ -176,7 +215,7 @@ class TextUnitSpec(_Model):
     written_at: str = Field(min_length=1)
     written_at_format: Literal["iso", "epoch"] = "iso"
     author: str = Field(min_length=1)
-    container: dict[str, ContainerPath] = Field(min_length=1)
+    container: Container = Field(min_length=1)
     thread: list[str] | None = None
     format: Format = "plain"
     split: Literal["headings"] | None = None
@@ -187,26 +226,6 @@ class TextUnitSpec(_Model):
     skip_if: dict[str, list[JsonScalar]] = Field(default_factory=dict)
     join: list[JoinSpec] = Field(default_factory=list)
     subject: SubjectSpec | None = None
-
-    @field_validator("container", mode="before")
-    @classmethod
-    def _path_shorthand(cls, value: object) -> object:
-        if isinstance(value, dict):
-            return {
-                key: {"path": item} if isinstance(item, (str, list)) else item
-                for key, item in value.items()
-            }
-        return value
-
-    @field_validator("container")
-    @classmethod
-    def _container_keys(
-        cls, value: dict[str, ContainerPath]
-    ) -> dict[str, ContainerPath]:
-        bad = sorted(key for key in value if not _CONTAINER_KEY.match(key))
-        if bad:
-            raise ValueError(f"container names must be snake_case: {', '.join(bad)}")
-        return value
 
     @model_validator(mode="after")
     def _unique_join_names(self) -> TextUnitSpec:
@@ -260,8 +279,8 @@ class TextsConfig(_Model):
     Attributes:
         version: File format version.
         provider: Provider prefix of every unit id.
-        records: Record naming per landed resource; a resource not listed is
-            landed under its ``id`` field.
+        records: Record naming and container per landed resource; a resource
+            not listed is landed under its ``id`` field, with no container.
         people: Where an author's person key is read; ``None`` leaves
             ``author_key`` unset.
         units: The text units.
@@ -291,6 +310,20 @@ class TextsConfig(_Model):
             raise ValueError(f"duplicate text unit names: {', '.join(duplicates)}")
         return self
 
+    @model_validator(mode="after")
+    def _one_container_source(self) -> TextsConfig:
+        both = sorted(
+            name
+            for name, spec in self.records.items()
+            if spec.container and name in self.content_resources
+        )
+        if both:
+            raise ValueError(
+                "a resource with a whole-record text unit takes its unit's "
+                f"container, not one of its own: {', '.join(both)}"
+            )
+        return self
+
     def record_spec(self, resource: str) -> RecordSpec:
         """How records of *resource* are named."""
         return self.records.get(resource, RecordSpec())
@@ -302,6 +335,13 @@ class TextsConfig(_Model):
         The kit's other resources describe access: accounts, memberships,
         roles, grants."""
         return frozenset(unit.resource for unit in self.units if unit.path is None)
+
+    @property
+    def contained_resources(self) -> frozenset[str]:
+        """Resources whose landed records each have a native container: the
+        content resources, and those whose record spec declares one."""
+        own = {name for name, spec in self.records.items() if spec.container}
+        return self.content_resources | own
 
 
 def load_texts(path: str | Path) -> TextsConfig:

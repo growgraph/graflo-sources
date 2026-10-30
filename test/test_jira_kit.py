@@ -832,10 +832,11 @@ def test_a_moved_or_re_levelled_issue_re_lands_with_its_new_container(
         assert records["jira:10042:10301"].container["security_level_id"] == STAFF
 
 
-def test_each_issue_and_comment_record_has_its_units_container(
+def test_each_issue_comment_and_project_record_has_its_container(
     jira_kit: Kit, live_emulator: LiveEmulator
 ) -> None:
     assert jira_kit.content_resources == {"issues", "comments"}
+    assert jira_kit.contained_resources == {"issues", "comments", "projects"}
     lake = MemoryLake()
     landed = _land(jira_kit, live_emulator, lake, "jira-emu-ann")
     containers = record_containers(jira_kit, landed.records, lake)
@@ -843,8 +844,11 @@ def test_each_issue_and_comment_record_has_its_units_container(
     assert set(containers) == {
         (r.resource, r.record_id)
         for r in landed.records
-        if r.resource in {"issues", "comments"}
+        if r.resource in {"issues", "comments", "projects"}
     }
+    # a project is in itself
+    assert containers[("projects", SUP)] == {"project_id": SUP}
+    assert containers[("projects", SEC)] == {"project_id": SEC}
     assert containers[("issues", SUP42)] == {"project_id": SUP, **OPEN, **PUBLIC}
     # a sub-task is at its parent's level
     assert containers[("issues", SUP49)] == {

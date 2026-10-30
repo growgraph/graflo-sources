@@ -97,6 +97,11 @@ class Kit(BaseModel):
         """See :attr:`TextsConfig.content_resources`."""
         return self.texts.content_resources
 
+    @property
+    def contained_resources(self) -> frozenset[str]:
+        """See :attr:`TextsConfig.contained_resources`."""
+        return self.texts.contained_resources
+
     def manifest(self, key: str | None = None) -> GraphManifest:
         """The initialized manifest *key*; the first listed one by default.
 

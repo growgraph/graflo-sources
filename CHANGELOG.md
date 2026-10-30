@@ -24,6 +24,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Record containers** (`graflo_sources.records.record_containers`): the native container of each
   landed record of a content resource (`Kit.content_resources`), keyed by `(resource, record id)`;
   `None` where it does not resolve.
+- **Native record containers**: a `records:` entry in `texts.yaml` may declare a `container`, read
+  on the record alone; `record_containers` covers those resources too (`Kit.contained_resources`).
+  The Slack kit's conversations and memberships, and the Jira kit's projects, declare theirs.
 - **Episodes** (`graflo_sources.episodes.build_episodes`): text read from the lake and checked
   against its hash, with the thread's earlier units of the same container as context.
 - **CLI** `graflo-sources check | land | records | episodes`.

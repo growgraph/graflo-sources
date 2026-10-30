@@ -653,6 +653,9 @@ def test_each_message_and_reply_record_has_its_conversation_as_container(
     landed = _land(slack_kit, live_emulator, lake, "xoxp-emu-ann")
 
     containers = record_containers(slack_kit, landed.records, lake)
+    containers = {
+        ref: c for ref, c in containers.items() if ref[0] in {"history", "replies"}
+    }
 
     content = [r for r in landed.records if r.resource in {"history", "replies"}]
     assert content
@@ -663,3 +666,28 @@ def test_each_message_and_reply_record_has_its_conversation_as_container(
         for r in content
     }
     assert {c["channel_id"] for c in containers.values() if c} == ANNS - {GENERAL}
+
+
+def test_each_conversation_and_membership_record_is_in_its_conversation(
+    slack_kit: Kit, live_emulator: LiveEmulator
+) -> None:
+    assert slack_kit.contained_resources == {
+        "history",
+        "replies",
+        "channels",
+        "channel_members",
+    }
+    lake = MemoryLake()
+    landed = _land(slack_kit, live_emulator, lake, "xoxp-emu-ann")
+
+    containers = record_containers(slack_kit, landed.records, lake)
+
+    native = [
+        r for r in landed.records if r.resource in {"channels", "channel_members"}
+    ]
+    assert {r.resource for r in native} == {"channels", "channel_members"}
+    for r in native:
+        channel = r.record_id.split(":")[0]
+        assert containers[(r.resource, r.record_id)] == {"channel_id": channel}
+    # people stay out: they have no container
+    assert not any(ref[0] == "users" for ref in containers)

@@ -31,7 +31,14 @@ from .lake import Lake
 from .lander import HASH_CHARS, LandedRecord, key_part
 from .paths import get_path, lookup, path_pointer, pointer, render_template
 from .render import blocks, join, sections
-from .texts import NONE, JoinSpec, SubjectSpec, TextsConfig, TextUnitSpec
+from .texts import (
+    NONE,
+    ContainerPath,
+    JoinSpec,
+    SubjectSpec,
+    TextsConfig,
+    TextUnitSpec,
+)
 
 ISO_FORMAT = "%Y-%m-%dT%H:%M:%S.%fZ"
 
@@ -322,14 +329,16 @@ def _native_id(value: Any) -> str | None:
     return text
 
 
-def _container(spec: TextUnitSpec, scopes: tuple[Any, ...]) -> dict[str, str]:
-    """The unit's container ids.
+def _container(
+    container: Mapping[str, ContainerPath], scopes: tuple[Any, ...]
+) -> dict[str, str]:
+    """The ids of *container*, as they resolve on *scopes*.
 
     Raises:
         _Skip: A required id does not resolve to a native id.
     """
     found: dict[str, str] = {}
-    for name, ref in spec.container.items():
+    for name, ref in container.items():
         if ref.none_without is not None:
             present = any(
                 get_path(scope, ref.none_without, _ABSENT) is not _ABSENT
@@ -407,7 +416,7 @@ def _build_units(
             )
         except _Skip:
             thread_id = unit_id
-    container = _container(spec, scopes)
+    container = _container(spec.container, scopes)
     source_uri = None
     if spec.permalink is not None:
         try:
@@ -566,14 +575,16 @@ RecordRef = tuple[str, str]
 def record_containers(
     kit: Kit, landed: Iterable[LandedRecord], lake: Lake
 ) -> dict[RecordRef, dict[str, str] | None]:
-    """The native container of each landed record of a content resource.
+    """The native container of each landed record that has one.
 
-    A content resource has a whole-record text unit
-    (:attr:`~graflo_sources.texts.TextsConfig.content_resources`). The
-    container resolves on the record as its unit's does in
-    :func:`build_source_records`, joins included, whether or not the record
-    holds a text. A record landed in several versions gets the container of
-    the one read last. Records of other resources are left out.
+    A record of a content resource, which has a whole-record text unit
+    (:attr:`~graflo_sources.texts.TextsConfig.content_resources`), has its
+    unit's: it resolves on the record as in :func:`build_source_records`,
+    joins included, whether or not the record holds a text. A record of a
+    resource whose record spec declares a container has that one, read on the
+    record alone. A record landed in several versions gets the container of
+    the one read last. Records of other resources are left out
+    (:attr:`~graflo_sources.texts.TextsConfig.contained_resources`).
 
     Args:
         kit: The kit the records were landed with.
@@ -593,9 +604,10 @@ def record_containers(
     for spec in texts.units:
         if spec.path is None:
             specs.setdefault(spec.resource, []).append(spec)
+    contained = texts.contained_resources
     latest: dict[RecordRef, LandedRecord] = {}
     for item in landed:
-        if item.resource not in specs:
+        if item.resource not in contained:
             continue
         ref = (item.resource, item.record_id)
         held = latest.get(ref)
@@ -604,12 +616,19 @@ def record_containers(
     if not latest:
         return {}
     joined = _join_index(landed, texts, lake)
-    return {
-        ref: _record_container(
-            specs[item.resource], json.loads(lake.get(item.lake_key)), joined
-        )
-        for ref, item in latest.items()
-    }
+    found: dict[RecordRef, dict[str, str] | None] = {}
+    for ref, item in latest.items():
+        record = json.loads(lake.get(item.lake_key))
+        if item.resource in specs:
+            found[ref] = _record_container(specs[item.resource], record, joined)
+            continue
+        try:
+            found[ref] = _container(
+                texts.record_spec(item.resource).container, (record,)
+            )
+        except _Skip:
+            found[ref] = None
+    return found
 
 
 def _record_container(
@@ -619,7 +638,9 @@ def _record_container(
     found: list[dict[str, str]] = []
     for spec in specs:
         try:
-            found.append(_container(spec, _joined(spec, record, record, joined)))
+            found.append(
+                _container(spec.container, _joined(spec, record, record, joined))
+            )
         except _Skip:
             return None
     return found[0] if all(c == found[0] for c in found) else None

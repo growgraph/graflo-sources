@@ -3,10 +3,11 @@ version: "1"
 provider: slack
 
 # Landed record ids per resource. A message is named by its conversation and ts.
+# A conversation and each of its memberships are in that conversation.
 records:
     users: {id: [id]}
-    channels: {id: [id]}
-    channel_members: {id: [channel, value]}
+    channels: {id: [id], container: {channel_id: id}}
+    channel_members: {id: [channel, value], container: {channel_id: channel}}
     usergroups: {id: [id]}
     usergroup_members: {id: [usergroup, value]}
     history: {id: [channel, ts]}

@@ -600,6 +600,38 @@ def test_record_containers_resolve_whole_record_units_and_fail_closed() -> None:
     }
 
 
+def test_a_record_spec_container_resolves_on_the_record_and_fails_closed() -> None:
+    lake = MemoryLake()
+    raw = JOINED.model_dump(exclude_defaults=True)
+    raw["records"]["projects"] = {"id": ["id"], "container": {"project_id": "id"}}
+    kit = _kit(TextsConfig.model_validate(raw))
+    assert kit.contained_resources == {"issues", "comments", "projects"}
+    landed = [
+        _row(lake, "projects", "P", {"id": "P", "name": "Support"}),
+        _row(lake, "projects", "x", {"name": "no id"}),
+        _row(lake, "roles", "r1", {"id": "r1", "name": "Staff"}),
+    ]
+
+    assert records.record_containers(kit, landed, lake) == {
+        ("projects", "P"): {"project_id": "P"},
+        ("projects", "x"): None,
+    }
+
+
+def test_a_content_resource_cannot_declare_a_container_of_its_own() -> None:
+    raw = JOINED.model_dump(exclude_defaults=True)
+    raw["records"]["issues"] = {"id": ["id"], "container": {"project_id": "project"}}
+    with pytest.raises(ValidationError, match="takes its unit's container"):
+        TextsConfig.model_validate(raw)
+
+
+def test_record_spec_container_names_are_snake_case() -> None:
+    with pytest.raises(ValidationError, match="snake_case"):
+        TextsConfig.model_validate(
+            {"provider": "tracker", "records": {"p": {"container": {"Project": "id"}}}}
+        )
+
+
 def test_units_of_one_resource_that_disagree_on_its_container_give_none() -> None:
     lake = MemoryLake()
     unit = JOINED.units[0].model_dump()
