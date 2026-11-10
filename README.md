@@ -223,7 +223,7 @@ other zone a resume skips or re-reads updates by the offset.
 
 ## The S3 lake
 
-`S3Lake(client, bucket, prefix)` (or `S3Lake.from_config(S3GeneralizedConnConfig)`) is a lake in a
+`S3Lake(client, bucket, prefix)` (or `S3Lake.from_config(S3ConnConfig)`) is a lake in a
 bucket; the address is the key, as for `FileLake`. A put reads the key first: the same bytes are a
 no-op, different bytes `LakeConflictError`. A new key is written with `If-None-Match: *`, so a
 racing writer gets the server's `412` (and a `409` is compared once more); a server answering `501`

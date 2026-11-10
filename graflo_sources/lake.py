@@ -12,7 +12,7 @@ from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 if TYPE_CHECKING:
-    from graflo.connections.sources import S3GeneralizedConnConfig
+    from graflo.connections.sources import S3ConnConfig
 
 
 class LakeConflictError(RuntimeError):
@@ -165,7 +165,7 @@ class S3Lake:
     @classmethod
     def from_config(
         cls,
-        config: S3GeneralizedConnConfig,
+        config: S3ConnConfig,
         *,
         bucket: str | None = None,
         prefix: str = "",
@@ -175,10 +175,10 @@ class S3Lake:
         Raises:
             ValueError: No bucket is given or configured.
         """
-        from graflo.object_storage.s3_client import boto3_s3_client_from_generalized
+        from graflo.object_storage.s3_client import boto3_s3_client
 
         return cls(
-            boto3_s3_client_from_generalized(config),
+            boto3_s3_client(config),
             bucket or config.bucket or "",
             prefix,
         )

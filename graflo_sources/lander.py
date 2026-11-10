@@ -24,14 +24,10 @@ from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import quote
 
-from graflo.architecture.contract.bindings import APIConnector
+from graflo.architecture.contract.bindings import APIConnector, Bindings
 from graflo.architecture.contract.manifest import GraphManifest
 from graflo.connections.provider import InMemoryConnectionProvider
-from graflo.connections.sources import (
-    ApiAuth,
-    ApiGeneralizedConnConfig,
-    RestApiConnConfig,
-)
+from graflo.connections.sources import ApiAuth, RestApiConnConfig
 from graflo.hq.registry_builder import RegistryBuilder
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -63,12 +59,10 @@ class ApiConnection(BaseModel):
     base_url: str
     token: str | None = None
 
-    def provider_config(self) -> ApiGeneralizedConnConfig:
+    def provider_config(self) -> RestApiConnConfig:
         """This connection as GraFlo's runtime config."""
         auth = ApiAuth(auth_type="bearer", token=self.token) if self.token else None
-        return ApiGeneralizedConnConfig(
-            config=RestApiConnConfig(base_url=self.base_url, auth=auth)
-        )
+        return RestApiConnConfig(base_url=self.base_url, auth=auth)
 
 
 class LandedRecord(BaseModel):
@@ -188,20 +182,23 @@ def _api_connectors(
 
 
 def _provider(
-    connectors: list[tuple[str, APIConnector, str | None]], connection: ApiConnection
+    bindings: Bindings,
+    connectors: list[tuple[str, APIConnector, str | None]],
+    connection: ApiConnection,
 ) -> InMemoryConnectionProvider:
-    """One connection answering every proxy; a connector without a proxy or a
-    parent answers under its own name, and a child without a proxy reads
-    through its parent's."""
-    provider = InMemoryConnectionProvider()
-    config = connection.provider_config()
+    """One connection answering every proxy.
+
+    A connector with neither a proxy nor a parent is given its own name as its
+    proxy in *bindings*; a child without a proxy reads through its parent's.
+    """
+    labels = {proxy for _, _, proxy in connectors if proxy is not None}
     for _, connector, proxy in connectors:
-        if proxy is None and connector.parent is not None:
-            continue
-        label = proxy or connector.name or connector.hash
-        provider.register_generalized_config(conn_proxy=label, config=config)
-        provider.bind_connector_to_conn_proxy(connector=connector, conn_proxy=label)
-    return provider
+        if proxy is None and connector.parent is None:
+            label = connector.name or connector.hash
+            bindings.bind_connector_to_conn_proxy(connector, label)
+            labels.add(label)
+    config = connection.provider_config()
+    return InMemoryConnectionProvider(dict.fromkeys(labels, config))
 
 
 def land(
@@ -250,7 +247,7 @@ def land(
     manifest = kit.manifest(manifest_key)
     bindings = manifest.require_bindings()
     connectors = _api_connectors(manifest)
-    provider = _provider(connectors, connection)
+    provider = _provider(bindings, connectors, connection)
     for resource, connector, _ in connectors:
         if wanted is not None and resource not in wanted:
             continue

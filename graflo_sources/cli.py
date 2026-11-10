@@ -73,13 +73,13 @@ def open_lake(value: str, *, must_exist: bool = False) -> Lake:
             directory that does not exist.
     """
     if value.startswith("s3://"):
-        from graflo.connections.sources import S3GeneralizedConnConfig
+        from graflo.connections.sources import S3ConnConfig
 
         bucket, _, prefix = value.removeprefix("s3://").partition("/")
         if not bucket:
             raise click.UsageError(f"no bucket in --lake {value!r}")
         env = {field: os.environ.get(name) or None for field, name in S3_ENV.items()}
-        config = S3GeneralizedConnConfig(
+        config = S3ConnConfig(
             bucket=bucket,
             endpoint_url=env["endpoint_url"],
             region=env["region"],
