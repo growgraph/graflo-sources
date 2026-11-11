@@ -855,3 +855,39 @@ def test_an_edit_sets_a_level_and_unassigns() -> None:
 def test_the_people_search_needs_browse_users_and_groups(client: TestClient) -> None:
     assert _get(client, "/users/search", "jira-emu-sync") == []
     assert len(_get(client, "/users/search", "jira-emu-piotr")) == 8
+
+
+def test_the_project_page_lists_the_issues_the_caller_reads(client: TestClient) -> None:
+    staff = client.get("/jira/projects/SUP/issues", headers=bearer("jira-emu-ravi"))
+    assert staff.status_code == 200 and staff.headers["content-type"].startswith(
+        "text/html"
+    )
+    assert '<a href="/jira/browse/SUP-42">SUP-42</a>' in staff.text
+    assert "SUP-48" in staff.text and "Staff only" in staff.text
+    assert staff.text.index(">SUP-42<") < staff.text.index(">SUP-48<")
+    outsider = client.get("/jira/projects/SUP/issues", headers=bearer("jira-emu-jonas"))
+    assert outsider.status_code == 200
+    assert ">SUP-42<" in outsider.text and "SUP-48" not in outsider.text
+    assert client.get("/jira/projects/SUP/issues").status_code == 401
+
+
+def test_a_project_the_caller_may_not_browse_answers_as_an_absent_one(
+    client: TestClient,
+) -> None:
+    member = client.get("/jira/projects/SEC/issues", headers=bearer("jira-emu-ravi"))
+    assert member.status_code == 200 and ">SEC-7<" in member.text
+    hidden = client.get("/jira/projects/SEC/issues", headers=bearer("jira-emu-jonas"))
+    absent = client.get("/jira/projects/NOPE/issues", headers=bearer("jira-emu-jonas"))
+    assert hidden.status_code == absent.status_code == 404
+    assert hidden.text == absent.text and "SEC-7" not in hidden.text
+
+
+def test_signin_opens_the_project_page(client: TestClient) -> None:
+    response = client.get(
+        "/jira/signin",
+        params={"token": "jira-emu-ravi", "next": "/jira/projects/SEC/issues"},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    assert response.headers["location"] == "/jira/projects/SEC/issues"
+    assert ">SEC-7<" in client.get("/jira/projects/SEC/issues").text

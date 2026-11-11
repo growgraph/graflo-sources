@@ -648,3 +648,43 @@ def test_a_deleted_message_is_gone_and_a_broadcast_is_in_its_thread(
             m["text"] for m in _history(before, "xoxp-emu-ann", SUPPORT)["messages"]
         ]
         assert "Wrong channel, sorry." in texts
+
+
+def test_the_channel_page_shows_the_conversation_to_its_readers(
+    client: TestClient,
+) -> None:
+    page = f"/slack/archives/{INCIDENT}"
+    shown = client.get(page, headers=bearer("xoxp-emu-ravi"))
+    assert shown.status_code == 200 and "text/html" in shown.headers["content-type"]
+    assert "<h1>#incident-p200</h1>" in shown.text
+    opening = shown.text.index("Opening this channel")
+    reply = shown.text.index("pressure sensor debounce")
+    assert opening < reply  # the reply is folded under its parent
+    assert '<ol class="replies">' in shown.text[opening:reply]
+    i2 = _ts(client, "I2")
+    assert f'href="/slack/archives/{INCIDENT}/p{i2.replace(".", "")}"' in shown.text
+    assert client.get(page).status_code == 401
+    hidden = client.get(page, headers=bearer("xoxp-emu-jonas"))
+    assert hidden.status_code == 404 and "debounce" not in hidden.text
+    absent = client.get("/slack/archives/C0NOPE", headers=bearer("xoxp-emu-ann"))
+    assert absent.status_code == 404 and absent.text == hidden.text
+
+
+def test_a_guest_opens_only_their_channel_pages(client: TestClient) -> None:
+    support = client.get(f"/slack/archives/{SUPPORT}", headers=bearer("xoxp-emu-tomas"))
+    assert support.status_code == 200 and "Berlin pump is down again" in support.text
+    incident = client.get(
+        f"/slack/archives/{INCIDENT}", headers=bearer("xoxp-emu-tomas")
+    )
+    assert incident.status_code == 404 and "debounce" not in incident.text
+
+
+def test_signin_opens_the_channel_page(client: TestClient) -> None:
+    page = f"/slack/archives/{SUPPORT}"
+    response = client.get(
+        "/slack/signin",
+        params={"token": "xoxp-emu-jonas", "next": page},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303 and response.headers["location"] == page
+    assert "Berlin pump is down again" in client.get(page).text

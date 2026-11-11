@@ -21,9 +21,13 @@ Under ``/slack``:
   groups, which grant nothing.
 * ``POST /api/chat.postMessage`` -- JSON or form; the message is readable at
   once, past any earlier ``ts``.
-* ``GET /archives/{channel}/p{digits}`` -- the message page, as HTML, for the
-  token in the ``Authorization`` header or the ``emu_slack_token`` cookie,
-  which ``GET /signin?token=`` sets.
+* ``GET /archives/{channel}`` -- the conversation page: its top-level messages
+  oldest first, each thread folded under its parent, each message linking to
+  its permalink; read as ``conversations.history`` is.
+* ``GET /archives/{channel}/p{digits}`` -- the message page, as HTML.
+
+Both pages read the token in the ``Authorization`` header or the
+``emu_slack_token`` cookie, which ``GET /signin?token=`` sets.
 
 Who reads what is Slack's rule. A conversation's members read it; a full
 member (no guest, bot, app or invited user) also reads every public channel
@@ -729,6 +733,22 @@ class SlackFacade:
                 "message": self.message(emulator, view, threads),
             }
 
+        @router.get("/archives/{channel}", response_class=HTMLResponse)
+        def channel_page(
+            request: Request,
+            channel: str,
+            authorization: str | None = Header(default=None),
+        ) -> HTMLResponse:
+            if authorization is None and TOKEN_COOKIE in request.cookies:
+                authorization = f"Bearer {request.cookies[TOKEN_COOKIE]}"
+            try:
+                _, found = self._conversation(
+                    emulator, authorization, channel, "history", "read", None
+                )
+            except EmulatorError as error:
+                return _error_page(error)
+            return HTMLResponse(self._render_channel(emulator, found))
+
         @router.get("/archives/{channel}/{message}", response_class=HTMLResponse)
         def message_page(
             request: Request,
@@ -787,24 +807,81 @@ class SlackFacade:
         thread: list[MessageView],
         target: MessageView,
     ) -> str:
+        items = "".join(
+            _message_item(emulator, view, target=view.id == target.id)
+            for view in thread
+        )
+        title = _channel_title(channel)
+        body = (
+            f"<h1>{html.escape(title)}</h1>"
+            f'<p class="where">{html.escape(emulator.world.installation.name)}</p>'
+            f"<ol>{items}</ol>"
+        )
+        return _document(title, body)
+
+    def _render_channel(self, emulator: Emulator, channel: Container) -> str:
+        """The conversation as it stands now: top-level messages oldest first,
+        each with its thread folded under it and a link to its permalink."""
+        threads = _Threads(emulator, channel.id)
         items: list[str] = []
-        for view in thread:
-            author = emulator.world.person(view.author).name
-            mark = ' class="target"' if view.id == target.id else ""
-            edited = " (edited)" if view.updated_at != view.created_at else ""
-            items.append(
-                f'<li{mark} id="{slack_ts(view.created_at)}">'
-                f"<b>{html.escape(author)}</b> "
-                f"<time>{view.created_at.strftime('%Y-%m-%d %H:%M UTC')}</time>"
-                f"{edited}<p>{html.escape(view.text)}</p></li>"
+        for view in sorted(threads.top, key=lambda m: (m.created_at, m.id)):
+            replies = "".join(
+                _message_item(emulator, reply, link=self._permalink(channel, reply))
+                for reply in threads.replies.get(view.id, [])
             )
-        title = f"#{channel.name}" if channel.kind == "channel" else channel.name
+            items.append(
+                _message_item(
+                    emulator,
+                    view,
+                    link=self._permalink(channel, view),
+                    replies=f'<ol class="replies">{replies}</ol>' if replies else "",
+                )
+            )
+        title = _channel_title(channel)
         body = (
             f"<h1>{html.escape(title)}</h1>"
             f'<p class="where">{html.escape(emulator.world.installation.name)}</p>'
             f"<ol>{''.join(items)}</ol>"
         )
         return _document(title, body)
+
+    def _permalink(self, channel: Container, view: MessageView) -> str:
+        """The path of *view*'s permalink page."""
+        digits = slack_ts(view.created_at).replace(".", "")
+        return f"{self.prefix}/archives/{channel.id}/p{digits}"
+
+
+def _channel_title(channel: Container) -> str:
+    return f"#{channel.name}" if channel.kind == "channel" else channel.name
+
+
+def _message_item(
+    emulator: Emulator,
+    view: MessageView,
+    *,
+    target: bool = False,
+    link: str | None = None,
+    replies: str = "",
+) -> str:
+    """One message as a list item: author, time, text; optionally a link to its
+    permalink and its folded replies."""
+    author = emulator.world.person(view.author).name
+    classes = " ".join(
+        c for c in ("target" if target else "", "system" if view.subtype else "") if c
+    )
+    mark = f' class="{classes}"' if classes else ""
+    edited = " (edited)" if view.updated_at != view.created_at else ""
+    stamp = view.created_at.strftime("%Y-%m-%d %H:%M UTC")
+    when = (
+        f'<a href="{html.escape(link)}"><time>{stamp}</time></a>'
+        if link is not None
+        else f"<time>{stamp}</time>"
+    )
+    return (
+        f'<li{mark} id="{slack_ts(view.created_at)}">'
+        f"<b>{html.escape(author)}</b> {when}{edited}"
+        f"<p>{html.escape(view.text)}</p>{replies}</li>"
+    )
 
 
 async def _arguments(request: Request) -> dict[str, str]:
@@ -827,6 +904,8 @@ _STYLE = (
     "li{padding:.5rem .75rem;border-left:3px solid #ddd;margin:.5rem 0}"
     "li.target{border-color:#1264a3;background:#f2f8fc}time{color:#616061;"
     "font-size:.85em}p{margin:.25rem 0}.where{color:#616061}"
+    "a{color:inherit}ol.replies{margin:.25rem 0 0 1.5rem}"
+    "li.system{color:#616061;font-style:italic}"
 )
 
 

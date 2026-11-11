@@ -32,9 +32,13 @@ Under ``/jira`` (the site root; the API is under ``/rest/api/3``):
 * ``GET /rest/api/3/mypermissions`` and ``POST /rest/api/3/permissions/check``
   -- the caller's (or, for an admin, anyone's) permissions, by the same rule
   every read follows.
-* ``GET /browse/{issueIdOrKey}`` -- the issue page, as HTML, for the token in
-  the ``Authorization`` header or the ``emu_jira_token`` cookie, which
-  ``GET /signin?token=`` sets.
+* ``GET /projects/{projectIdOrKey}/issues`` -- the project page: the issues of
+  the project the caller may read, by key, each linking to its issue page; a
+  project the caller may not browse answers as an absent one does.
+* ``GET /browse/{issueIdOrKey}`` -- the issue page, as HTML.
+
+Both pages read the token in the ``Authorization`` header or the
+``emu_jira_token`` cookie, which ``GET /signin?token=`` sets.
 
 Every read is filtered by the caller as :mod:`.jira_access` states: browse the
 project, be in the issue's security level, hold a restricted comment's group
@@ -2011,6 +2015,21 @@ class JiraFacade:
                 )
             return self.check_permissions(emulator, person, body)
 
+        @router.get("/projects/{projectIdOrKey}/issues", response_class=HTMLResponse)
+        def project_issues(
+            request: Request,
+            projectIdOrKey: str,
+            authorization: str | None = Header(default=None),
+        ) -> HTMLResponse:
+            if authorization is None and TOKEN_COOKIE in request.cookies:
+                authorization = f"Bearer {request.cookies[TOKEN_COOKIE]}"
+            try:
+                token = self._authenticate(emulator, authorization)
+                project = self.visible_project(emulator, token, projectIdOrKey)
+            except EmulatorError as error:
+                return _error_page(error)
+            return HTMLResponse(self._render_project(emulator, project, token))
+
         @router.get("/browse/{issueIdOrKey}", response_class=HTMLResponse)
         def browse(
             request: Request,
@@ -2034,7 +2053,9 @@ class JiraFacade:
                 held = self._authenticate(emulator, f"Bearer {token}")
             except EmulatorError as error:
                 return _error_page(error)
-            if next_page is not None and next_page.startswith(self.prefix + "/browse/"):
+            if next_page is not None and next_page.startswith(
+                (self.prefix + "/browse/", self.prefix + "/projects/")
+            ):
                 reply: Response = RedirectResponse(next_page, status_code=303)
             else:
                 who = (
@@ -2047,6 +2068,35 @@ class JiraFacade:
             return reply
 
         return router
+
+    def _render_project(
+        self, emulator: Emulator, project: Project, token: Token
+    ) -> str:
+        world = emulator.world
+        views = sorted(
+            (
+                v
+                for v in self.visible_issues(emulator, token)
+                if v.project == project.key
+            ),
+            key=lambda v: (int(v.key.rsplit("-", 1)[1]), v.key),
+        )
+        rows = "".join(
+            f'<tr><td><a href="{self.prefix}/browse/{html.escape(v.key)}">'
+            f"{html.escape(v.key)}</a></td>"
+            f"<td>{html.escape(v.summary)}</td>"
+            f"<td>{html.escape(v.status)}</td>"
+            f"<td>{html.escape(_level_name(world, v.security))}</td></tr>"
+            for v in views
+        )
+        title = f"{project.name} ({project.key})"
+        body = (
+            f"<h1>{html.escape(title)}</h1>"
+            f'<p class="where">{html.escape(world.installation.name)}</p>'
+            "<table><thead><tr><th>Key</th><th>Summary</th><th>Status</th>"
+            f"<th>Security</th></tr></thead><tbody>{rows}</tbody></table>"
+        )
+        return _document(title, body)
 
     def _render_issue(self, emulator: Emulator, view: IssueView, token: Token) -> str:
         world = emulator.world
@@ -2074,7 +2124,17 @@ _STYLE = (
     "li{padding:.5rem .75rem;border-left:3px solid #dfe1e6;margin:.5rem 0}"
     "li:target{border-color:#0c66e4;background:#e9f2ff}time{color:#626f86;"
     "font-size:.85em}p{margin:.25rem 0}.where{color:#626f86}"
+    "table{border-collapse:collapse;width:100%}th,td{text-align:left;"
+    "padding:.35rem .5rem;border-bottom:1px solid #dfe1e6;vertical-align:top}"
+    "th{color:#626f86;font-weight:600}a{color:#0c66e4}"
+    "td:not(:nth-child(2)){white-space:nowrap}"
 )
+
+
+def _level_name(world: World, level_id: str | None) -> str:
+    """An issue security level's name; empty for none."""
+    level = world.security_level(level_id)
+    return level.name if level is not None else ""
 
 
 def _document(title: str, body: str) -> str:
