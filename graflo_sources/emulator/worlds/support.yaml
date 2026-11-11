@@ -215,9 +215,8 @@ messages:
     author: ravi
     at: '2026-10-14T07:50:00Z'
     text: >-
-        Opening this channel for the P-200 controller fault. Field reports so
-        far: the Berlin pump, plus one unit in Lyon. Tracking under SUP-42 and
-        SEC-7.
+        Opening this channel for the P-200 controller fault. Tracking under
+        SUP-42 for the Berlin pump and under SEC-7 for one unit in Lyon.
 -   id: I2
     container: C0INCP2001
     author: mei
