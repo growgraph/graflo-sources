@@ -25,6 +25,7 @@ schema:
                 -   {name: label, type: STRING}
                 -   {name: agent_kind, type: STRING}
                 -   {name: email, type: STRING}
+                -   {name: title, type: STRING}
                 -   {name: slack_id, type: STRING}
                 identity: [agent_id]
                 secondary_identities:
@@ -37,6 +38,8 @@ schema:
                 -   {name: slack_id, type: STRING}
                 -   {name: team_id, type: STRING}
                 -   {name: email, type: STRING}
+                -   {name: real_name, type: STRING}
+                -   {name: title, type: STRING}
                 -   {name: deleted, type: BOOL}
                 -   {name: is_admin, type: BOOL}
                 -   {name: is_owner, type: BOOL}
@@ -129,6 +132,8 @@ ingestion_model:
                 slack_id: id
                 team_id: team_id
                 email: profile.email
+                real_name: real_name
+                title: profile.title
                 deleted: deleted
                 is_admin: is_admin
                 is_owner: is_owner
@@ -144,7 +149,8 @@ ingestion_model:
                 key: profile
                 apply:
                 -   vertex: Agent
-                    from: {agent_id: email, email: email}
+                    from: {agent_id: email, email: email, label: real_name, title: title}
+                    identity_optional: true
         -   edge: {from: SlackAccount, to: Agent, relation: accountOf}
 
     -   name: channels

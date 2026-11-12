@@ -2,11 +2,7 @@
 # carries only the emulator's own dependencies.
 #
 #   docker build -t graflo-sources-emulator .
-#   docker run -p 8790:8790 graflo-sources-emulator
-#   docker run -p 8790:8790 -v $PWD/world.yaml:/world.yaml graflo-sources-emulator \
-#       python -m graflo_sources.emulator.cli --host 0.0.0.0 --port 8790 --world /world.yaml
-#   docker run -p 8790:8790 graflo-sources-emulator \
-#       python -m graflo_sources.emulator.cli --host 0.0.0.0 --port 8790 --world-name support
+#   docker run -p 8790:8790 -v $PWD/world.yaml:/world.yaml:ro graflo-sources-emulator
 FROM python:3.12-slim
 
 WORKDIR /srv
@@ -20,4 +16,4 @@ COPY graflo_sources/emulator/ /srv/graflo_sources/emulator/
 
 EXPOSE 8790
 
-CMD ["python", "-m", "graflo_sources.emulator.cli", "--host", "0.0.0.0", "--port", "8790"]
+CMD ["python", "-m", "graflo_sources.emulator.cli", "--host", "0.0.0.0", "--port", "8790", "--world", "/world.yaml"]

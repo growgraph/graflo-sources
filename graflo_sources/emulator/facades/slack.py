@@ -201,6 +201,8 @@ class SlackFacade:
             "real_name": person.name,
             "display_name": person.name.split(" ")[0],
         }
+        if person.title:
+            profile["title"] = person.title
         if (
             person.email
             and not person.email_hidden

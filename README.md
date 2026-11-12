@@ -7,7 +7,7 @@ emulator of the APIs to test it all against.
 ```
 kits/<provider>/          pack format 1.0: pack.yaml, manifests/, texts.yaml, connections/, sources/
 graflo_sources/           lander, lake, SourceRecord records, episodes, CLI
-graflo_sources/emulator/  provider façades over one fixture world (extra `emulator`)
+graflo_sources/emulator/  provider façades over one world file (extra `emulator`)
 ```
 
 ## Install
@@ -161,14 +161,14 @@ landed. A bot token fails on a public channel it is not in (`not_in_channel`). S
 `UserGroup.members_seen_at`.
 
 ```bash
-graflo-sources-emulator --world-name support &
-export SLACK_SOURCE_TOKEN=xoxp-emu-ann
+graflo-sources-emulator --world test/worlds/access.yaml &
+export SLACK_SOURCE_TOKEN=xoxp-emu-ada
 graflo-sources land --kit kits/slack --base-url http://localhost:8790/slack/api \
-    --token-env SLACK_SOURCE_TOKEN --lake ./lake --installation T0KESTREL --index landed.jsonl
+    --token-env SLACK_SOURCE_TOKEN --lake ./lake --installation T0ORCHARD --index landed.jsonl
 graflo-sources records --kit kits/slack --lake ./lake --index landed.jsonl \
     --base-url http://localhost:8790/slack --out records.jsonl
-curl -H "Authorization: Bearer xoxp-emu-jonas" -d channel=C0SUPPORT1 \
-    -d text="The Berlin pump stopped again." http://localhost:8790/slack/api/chat.postMessage
+curl -H "Authorization: Bearer xoxp-emu-jon" -d channel=C0SUPPORT1 \
+    -d text="The Oslo sync stopped again." http://localhost:8790/slack/api/chat.postMessage
 ```
 
 ## The Jira kit
@@ -209,9 +209,9 @@ administrator's token; another token lands with `--resource users --resource pro
 issues --resource comments`.
 
 ```bash
-export JIRA_SOURCE_TOKEN=jira-emu-ann
+export JIRA_SOURCE_TOKEN=jira-emu-ada
 graflo-sources land --kit kits/jira --base-url http://localhost:8790/jira \
-    --token-env JIRA_SOURCE_TOKEN --lake ./lake --installation T0KESTREL --index landed.jsonl
+    --token-env JIRA_SOURCE_TOKEN --lake ./lake --installation T0ORCHARD --index landed.jsonl
 graflo-sources records --kit kits/jira --lake ./lake --index landed.jsonl \
     --base-url http://localhost:8790/jira --out records.jsonl
 ```
@@ -237,19 +237,16 @@ back to boto3's `AWS_*`). `uv run pytest --run-s3` adds the live test, against S
 
 ## The emulator
 
-`create_app()` serves every façade over one world: `larkspur` by default, or `support`
-(`load_world(name=...)`, `--world-name`), both fictional companies under
-`graflo_sources/emulator/worlds/`. Each token belongs to a person and reads only what that person
+`create_app(world)` serves every façade over one world, read from a file with
+`load_world(path)` (`graflo-sources-emulator --world PATH`); the package ships none. Each token
+belongs to a person and reads only what that person
 may, by the provider's own rule. Slack: members read a conversation, full members also every public
 channel, guests only theirs, owners and admins nothing more, bots only where they are members, and
 deactivated accounts nothing; membership changes, conversions to private and archiving follow the
 clock. Jira: browse the project (permission-scheme grants to products, groups, users, project roles,
 the lead, the reporter or assignee, or anyone), be in the issue's security level (a sub-task's is its
-parent's), and hold a restricted comment's group or role; inactive accounts read nothing. The
-`support` world holds both: owners, admins, guests, a bot, a deactivated author, DMs, a converted and
-an archived channel, user groups; a Jira site with groups, products, roles with user and group
-actors, schemes, a security level, a sub-task, a moved issue, comments restricted to a role and to a
-group, an app account and an account whose email is hidden.
+parent's), and hold a restricted comment's group or role; inactive accounts read nothing. The test
+world `test/worlds/access.yaml` covers each of these cases.
 
 | Route | Purpose |
 |---|---|
@@ -257,10 +254,12 @@ group, an app account and an account whose email is hidden.
 | `/slack/api/conversations.list`, `.info`, `.history`, `.replies`, `.members`, `users.list`, `users.conversations`, `usergroups.list`, `usergroups.users.list` | The Slack façade: `ok`/`error` bodies, cursor at `response_metadata.next_cursor`, `oldest`/`latest`, Slack scopes per conversation type, `channel_join`/`channel_leave` messages |
 | `POST /slack/api/chat.postMessage` | JSON or form; readable at once in `conversations.history` |
 | `/slack/archives/<channel>/p<ts digits>`, `/slack/signin?token=` | The message page a permalink opens, for the header token or the cookie `signin` sets |
+| `/slack/archives/<channel>` | The conversation page: its messages, threads folded, each linking to its permalink |
 | `/jira/rest/api/3/search/jql`, `issue/{key}`, `issue/{key}/comment`, `issue/{key}/changelog`, `users/search`, `project/search` | The Jira façade: bounded JQL, `nextPageToken` and `startAt` paging, `renderedFields`/`renderedBody`, OAuth scopes, gateway 401s and `errorMessages` bodies; a hidden issue answers 404 |
 | `/jira/rest/api/3/applicationrole`, `group/bulk`, `group/member`, `role`, `project/{id}/role[/{id}]`, `roledetails`, `permissionscheme`, `issuesecurityschemes...`, `securitylevel/{id}` | Products, groups, roles and their actors, grants, security schemes, levels and members, for administrators |
 | `/jira/rest/api/3/mypermissions`, `POST permissions/check` | The caller's, or for an administrator anyone's, permissions by the rule every read follows |
 | `/jira/browse/<key>`, `/jira/signin?token=` | The issue page, for the header token or the cookie `signin` sets |
+| `/jira/projects/<key>/issues` | The project page: the issues the caller reads |
 | `POST /_emu/clock` | `{"set": ISO}` or `{"advance_s": N}`; delivers the webhooks the clock passes |
 | `PUT`/`DELETE /_emu/faults` | Inject 5xx, `429` with `Retry-After`, latency, a malformed body |
 | `GET /_emu/writes` | Writes the façades accepted |
@@ -272,12 +271,14 @@ group, an app account and an account whose email is hidden.
 Admin routes take no credential: never expose the emulator beyond a test network.
 
 A façade is a class with a `name`, a `prefix`, a `router(emulator)` and a `render_error(error)`;
-pass it to `create_app(facades=[...])`. Each façade has an OpenAPI excerpt in `test/openapi/`, and
+pass it to `create_app(world, facades=[...])`. Each façade has an OpenAPI excerpt in `test/openapi/`, and
 the drift test checks that the routes and fields it serves are exactly those.
 
 In tests, add `pytest_plugins = ["graflo_sources.emulator.pytest_plugin"]` for the
-`emulator_client` (in process) and `live_emulator` (a free local port) fixtures. The `Dockerfile`
-builds the emulator alone; `kits/example/sources/emulator/docker-compose.yaml` starts it.
+`emulator_client` (in process) and `live_emulator` (a free local port) fixtures, and override
+`emulator_world` with the world to serve. The `Dockerfile` builds the emulator alone and serves the
+world mounted at `/world.yaml`; each kit's `sources/emulator/docker-compose.yaml` mounts
+`EMULATOR_WORLD`.
 
 ## Development
 

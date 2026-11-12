@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import time
+from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 import pytest
@@ -15,6 +16,8 @@ from graflo_sources.emulator.jwt import mint_rs256
 from graflo_sources.emulator.signing import SIGNATURE_HEADER, TIMESTAMP_HEADER, verify
 from graflo_sources.emulator.world import World, load_world
 
+WORLDS = Path(__file__).resolve().parent / "worlds"
+
 PEOPLE = "/generic/v1/people"
 CONTAINERS = "/generic/v1/containers"
 MESSAGES = "/generic/v1/messages"
@@ -23,6 +26,11 @@ REDIRECT = "http://localhost:8000/oauth/callback"
 
 def bearer(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
+
+
+def test_an_app_needs_a_world() -> None:
+    with pytest.raises(TypeError, match="needs a world"):
+        create_app()
 
 
 # --- auth and scopes ----------------------------------------------------------
@@ -180,7 +188,7 @@ def test_latency_is_added_to_facade_requests(emulator_client: TestClient) -> Non
 
 
 def test_an_exhausted_tier_answers_429_with_rate_headers() -> None:
-    world = load_world()
+    world = load_world(WORLDS / "base.yaml")
     world = World.model_validate(
         {**world.model_dump(), "rate_tiers": {"read": {"limit": 2, "window_s": 60}}}
     )
@@ -276,7 +284,9 @@ def test_clock_advance_delivers_signed_events() -> None:
         received.append((url, body, headers))
         return 200
 
-    with TestClient(create_app(load_world(), deliver=deliver)) as client:
+    with TestClient(
+        create_app(load_world(WORLDS / "base.yaml"), deliver=deliver)
+    ) as client:
         client.post(
             "/_emu/webhooks",
             json={"url": "http://receiver.test/hook", "secret": "s3cr3t"},
@@ -321,7 +331,9 @@ def test_a_dead_receiver_is_recorded_not_raised() -> None:
     def deliver(url: str, body: bytes, headers: dict[str, str]) -> int:
         raise ConnectionError("refused")
 
-    with TestClient(create_app(load_world(), deliver=deliver)) as client:
+    with TestClient(
+        create_app(load_world(WORLDS / "base.yaml"), deliver=deliver)
+    ) as client:
         client.post("/_emu/webhooks", json={"url": "http://down.test/", "secret": "s"})
         moved = client.post("/_emu/clock", json={"advance_s": 3600})
         assert moved.status_code == 200
@@ -503,7 +515,7 @@ def test_an_app_jwt_buys_an_installation_token_that_reads_public_containers(
             "scopes": ["containers:read"],
         },
     )
-    now = int(load_world().start.timestamp())
+    now = int(load_world(WORLDS / "base.yaml").start.timestamp())
     jwt = mint_rs256(private, {"iss": "4242", "iat": now - 30, "exp": now + 540})
     minted = emulator_client.post("/apps/4242/access_tokens", headers=bearer(jwt))
     assert minted.status_code == 201
@@ -532,7 +544,7 @@ def test_a_bad_app_jwt_is_refused(
     emulator_client.post(
         "/_emu/apps", json={"app_id": "4242", "public_key_pem": public}
     )
-    now = int(load_world().start.timestamp())
+    now = int(load_world(WORLDS / "base.yaml").start.timestamp())
     shifted = {**claims, "iat": now + claims["iat"], "exp": now + claims["exp"]}
     response = emulator_client.post(
         "/apps/4242/access_tokens", headers=bearer(mint_rs256(private, shifted))
@@ -555,7 +567,7 @@ def test_a_jwt_signed_by_another_key_is_refused(
     emulator_client.post(
         "/_emu/apps", json={"app_id": "4242", "public_key_pem": public}
     )
-    now = int(load_world().start.timestamp())
+    now = int(load_world(WORLDS / "base.yaml").start.timestamp())
     response = emulator_client.post(
         "/apps/4242/access_tokens",
         headers=bearer(mint_rs256(other, {"iss": "4242", "iat": now, "exp": now + 60})),
@@ -567,7 +579,7 @@ def test_a_jwt_signed_by_another_key_is_refused(
 
 
 def test_a_world_with_dangling_references_is_refused() -> None:
-    raw = load_world().model_dump()
+    raw = load_world(WORLDS / "base.yaml").model_dump()
     raw["messages"][0]["container"] = "C999"
     raw["containers"][0]["members"].append("ghost")
     with pytest.raises(
@@ -577,7 +589,7 @@ def test_a_world_with_dangling_references_is_refused() -> None:
 
 
 def test_world_times_must_carry_a_zone() -> None:
-    raw = load_world().model_dump()
+    raw = load_world(WORLDS / "base.yaml").model_dump()
     raw["start"] = "2026-03-02T09:00:00"
     with pytest.raises(ValueError, match="zone"):
         World.model_validate(raw)

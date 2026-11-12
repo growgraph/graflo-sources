@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Job titles:** a world person's optional `title` is served as the Slack profile's `title`; the
+  Slack kit lands it on `Agent` (with the display name as `label`) and on `SlackAccount` (with
+  `real_name`).
 - **Emulator pages:** `GET /slack/archives/{channel}` shows a conversation, threads folded, each
   message linking to its permalink; `GET /jira/projects/{key}/issues` lists the project's issues
   the caller reads. Each answers as its API read does for a caller who may not read it.
@@ -33,7 +36,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Episodes** (`graflo_sources.episodes.build_episodes`): text read from the lake and checked
   against its hash, with the thread's earlier units of the same container as context.
 - **CLI** `graflo-sources check | land | records | episodes`.
-- **Emulator** (`emulator` extra, `graflo-sources-emulator`): one fixture world behind a generic
+- **Emulator** (`emulator` extra, `graflo-sources-emulator`): one world file behind a generic
   façade, a controlled clock, per-token permissions, scopes and expiry, tiered `429`s with rate
   headers, fault knobs, a recording write side, OAuth authorize/token/refresh/revoke, RS256 app JWTs,
   signed webhooks on clock advance; pytest fixtures and a container image.
@@ -44,7 +47,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Slack façade** (`/slack`): `conversations.list|info|history|replies|members`, `users.list`,
   `users.conversations`, `usergroups.list|users.list`, `chat.postMessage`, Slack scopes and
   `ok: false` errors, and a message page at each permalink; reads follow Slack's rule for members,
-  guests, owners, admins, bots and deactivated accounts; the `support` world (`--world-name support`).
+  guests, owners, admins, bots and deactivated accounts.
 - `texts.yaml`: `people` (an author's person key, `author_key`), `written_at_format: epoch`,
   `skip_when_same`, and `{path|digits}` in permalinks.
 - The lander reads child connectors (`parent`) and never moves a watermark back.
@@ -55,7 +58,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   comments; descriptions and comments as SourceRecords keyed by issue id, secured and restricted ones
   included, under their project, security level and visibility; Jira's access data (accounts,
   groups, products, project roles and actors, permission grants, security levels and members) as
-  graph elements; the `support` world gains a Jira site. Issues carry summary, status, priority,
+  graph elements. Issues carry summary, status, priority,
   type, times, project, level and parent; outward links are edges named by link type; a printed
   watermark resumes as given.
 - Jira façade: `issue/{key}` (old keys resolve), `changelog`, `applicationrole`, `group/bulk`,
@@ -81,3 +84,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - Requires graflo 1.22.0 or later.
+- The emulator ships no world: `load_world(path)`, `create_app(world)` and
+  `graflo-sources-emulator --world PATH` take a world file; `--world-name` is removed.

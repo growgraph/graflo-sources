@@ -40,17 +40,19 @@ from graflo_sources.records import build_source_records, record_containers
 
 from .conftest import KITS, SLACK_INSTALLATION
 
-SUPPORT, INCIDENT = "C0SUPPORT1", "C0INCP2001"
+WORLDS = Path(__file__).resolve().parent / "worlds"
+
+SUPPORT, INCIDENT = "C0SUPPORT1", "C0INCSYNC1"
 GENERAL, RELEASES, ESCALATIONS = "C0GENERAL1", "C0RELEASE1", "C0ESCALAT1"
-EXTERNAL, LEGACY, DM, GROUP_DM = "C0EXTBRK01", "C0P100OLD1", "D0RAVIMEI1", "G0ARMMPIM1"
-ANN, JONAS, RAVI = "U0ANNBECK", "U0JONASWB", "U0RAVIMEN"
-# What Ann's token reads: every conversation but Ravi's DM with Mei.
+EXTERNAL, LEGACY, DM, GROUP_DM = "C0EXTPIN01", "C0V1LEGAC1", "D0RAJKIM01", "G0ARKMPIM1"
+ADA, JON, RAJ = "U0ADAHOLM", "U0JONBERG", "U0RAJIYER"
+# What Ada's token reads: every conversation but Raj's DM with Kim.
 ANNS = {GENERAL, SUPPORT, INCIDENT, RELEASES, ESCALATIONS, EXTERNAL, LEGACY, GROUP_DM}
 
 
 @pytest.fixture
 def emulator_world() -> World:
-    return load_world(name="support")
+    return load_world(WORLDS / "access.yaml")
 
 
 def _land(
@@ -96,10 +98,10 @@ def test_both_channels_land_through_the_parent_chain(
     slack_kit: Kit, live_emulator: LiveEmulator
 ) -> None:
     lake = MemoryLake()
-    result = _land(slack_kit, live_emulator, lake, "xoxp-emu-ann")
+    result = _land(slack_kit, live_emulator, lake, "xoxp-emu-ada")
     assert _ids(result, "channels") == ANNS
     assert len(_ids(result, "users")) == 9
-    assert f"{INCIDENT}:{RAVI}" in _ids(result, "channel_members")
+    assert f"{INCIDENT}:{RAJ}" in _ids(result, "channel_members")
     history = _ids(result, "history")
     replies = _ids(result, "replies")
     s1, i1 = _ts(live_emulator, "S1"), _ts(live_emulator, "I1")
@@ -108,7 +110,7 @@ def test_both_channels_land_through_the_parent_chain(
     assert f"{SUPPORT}:{_ts(live_emulator, 'S4')}" not in history
     assert f"{SUPPORT}:{_ts(live_emulator, 'S4')}" in replies
     assert f"{INCIDENT}:{_ts(live_emulator, 'I3')}" in replies
-    # #support 5 and a reply also sent to it, #incident-p200 2 and a join and a
+    # #support 5 and a reply also sent to it, #incident-sync 2 and a join and a
     # leave, the others 6 and a conversion and an archiving
     assert len(history) == 6 + 4 + 6 + 2 and len(replies) == 4 + 3 + 3
     # child rows carry the fields they were fetched with
@@ -121,10 +123,10 @@ def test_a_re_pull_past_the_watermark_lands_nothing(
     slack_kit: Kit, live_emulator: LiveEmulator
 ) -> None:
     lake = MemoryLake()
-    first = _land(slack_kit, live_emulator, lake, "xoxp-emu-ann")
+    first = _land(slack_kit, live_emulator, lake, "xoxp-emu-ada")
     keys = set(lake.objects)
     again = _land(
-        slack_kit, live_emulator, lake, "xoxp-emu-ann", since=first.high_water
+        slack_kit, live_emulator, lake, "xoxp-emu-ada", since=first.high_water
     )
     assert _ids(again, "history") == set()
     assert again.written == 0  # replies re-read each parent, unchanged
@@ -138,15 +140,15 @@ def test_a_posted_message_lands_as_exactly_one_new_record(
     slack_kit: Kit, live_emulator: LiveEmulator
 ) -> None:
     lake = MemoryLake()
-    first = _land(slack_kit, live_emulator, lake, "xoxp-emu-ann")
+    first = _land(slack_kit, live_emulator, lake, "xoxp-emu-ada")
     posted = _post(
         live_emulator,
-        "xoxp-emu-jonas",
+        "xoxp-emu-jon",
         channel="#support",
-        text="Brookmere called again: the Berlin pump stopped twice overnight.",
+        text="Pinecrest called again: the Oslo sync stopped twice overnight.",
     )
     later = _land(
-        slack_kit, live_emulator, lake, "xoxp-emu-ann", since=first.high_water
+        slack_kit, live_emulator, lake, "xoxp-emu-ada", since=first.high_water
     )
     assert [r.record_id for r in later.records if r.written] == [
         f"{SUPPORT}:{posted['ts']}"
@@ -159,17 +161,17 @@ def test_a_posted_reply_lands_as_exactly_one_new_record(
     slack_kit: Kit, live_emulator: LiveEmulator
 ) -> None:
     lake = MemoryLake()
-    first = _land(slack_kit, live_emulator, lake, "xoxp-emu-ann")
+    first = _land(slack_kit, live_emulator, lake, "xoxp-emu-ada")
     s8 = _ts(live_emulator, "S8")
     posted = _post(
         live_emulator,
-        "xoxp-emu-ann",
+        "xoxp-emu-ada",
         channel=SUPPORT,
         text="That one is SUP-51, I'll take it.",
         thread_ts=s8,
     )
     later = _land(
-        slack_kit, live_emulator, lake, "xoxp-emu-ann", since=first.high_water
+        slack_kit, live_emulator, lake, "xoxp-emu-ada", since=first.high_water
     )
     # the parent's raw record changes (reply_count), and is no unit of replies
     assert {(r.resource, r.record_id) for r in later.records if r.written} == {
@@ -184,7 +186,7 @@ def test_a_posted_reply_lands_as_exactly_one_new_record(
 def test_a_token_lands_only_the_channels_its_person_may_read(
     slack_kit: Kit, live_emulator: LiveEmulator
 ) -> None:
-    result = _land(slack_kit, live_emulator, MemoryLake(), "xoxp-emu-jonas")
+    result = _land(slack_kit, live_emulator, MemoryLake(), "xoxp-emu-jon")
     # public channels without joining them; private ones he is in; not the one he left
     assert _ids(result, "channels") == {GENERAL, SUPPORT, RELEASES, EXTERNAL, LEGACY}
     landed = _ids(result, "history", "replies", "channel_members")
@@ -196,7 +198,7 @@ def test_an_ok_false_body_raises_api_body_error(
     slack_kit: Kit, live_emulator: LiveEmulator
 ) -> None:
     with pytest.raises(APIBodyError) as caught:
-        _land(slack_kit, live_emulator, MemoryLake(), "xoxp-emu-mei-public")
+        _land(slack_kit, live_emulator, MemoryLake(), "xoxp-emu-kim-public")
     assert caught.value.code == "missing_scope"
     with pytest.raises(APIBodyError) as caught:
         _land(slack_kit, live_emulator, MemoryLake(), "xoxp-unknown")
@@ -215,7 +217,7 @@ def test_a_channel_the_token_cannot_see_is_channel_not_found(
         update={"parent": None, "params": {}}
     ).build_api_config(
         base_url=f"{live_emulator.base_url}/slack/api",
-        auth=ApiAuth(auth_type="bearer", token="xoxp-emu-jonas"),
+        auth=ApiAuth(auth_type="bearer", token="xoxp-emu-jon"),
     )
     config = config.model_copy(update={"params": {"channel": INCIDENT}})
     with pytest.raises(APIBodyError) as caught:
@@ -227,7 +229,7 @@ def test_source_records_carry_permalinks_containers_threads_and_person_keys(
     slack_kit: Kit, live_emulator: LiveEmulator
 ) -> None:
     lake = MemoryLake()
-    landed = _land(slack_kit, live_emulator, lake, "xoxp-emu-ann")
+    landed = _land(slack_kit, live_emulator, lake, "xoxp-emu-ada")
     workspace = f"{live_emulator.base_url}/slack"
     result = build_source_records(
         landed.records, slack_kit.texts, lake, base_url=workspace
@@ -250,8 +252,8 @@ def test_source_records_carry_permalinks_containers_threads_and_person_keys(
     s1, s4 = _ts(live_emulator, "S1"), _ts(live_emulator, "S4")
     reply = records[f"slack:{SUPPORT}:{s4}"]
     assert reply.thread_id == f"slack:{SUPPORT}:{s1}"
-    assert reply.author_id == RAVI
-    assert reply.author_key == "ravi.menon@kestrel-pumps.example"
+    assert reply.author_id == RAJ
+    assert reply.author_key == "raj.iyer@orchard-labs.example"
     assert reply.written_at == "2026-10-14T10:00:00.000000Z"
     assert reply.container == {"channel_id": SUPPORT}
     assert reply.source_uri == (
@@ -265,18 +267,18 @@ def test_source_records_carry_permalinks_containers_threads_and_person_keys(
     assert {r.container["channel_id"] for r in records.values()} == ANNS - {GENERAL}
     legacy = next(r for r in records.values() if r.container["channel_id"] == LEGACY)
     # a deactivated author keeps his messages and his person key
-    assert legacy.author_key == "olaf.brandt@kestrel-pumps.example"
+    assert legacy.author_key == "otto.klein@orchard-labs.example"
 
     # the permalink opens the message page, for a member's token only
     page = requests.get(
         private.source_uri or "",
-        headers={"Authorization": "Bearer xoxp-emu-ann"},
+        headers={"Authorization": "Bearer xoxp-emu-ada"},
         timeout=5,
     )
     assert page.status_code == 200 and "Hotfix 3.0.2" in page.text
     hidden = requests.get(
         private.source_uri or "",
-        headers={"Authorization": "Bearer xoxp-emu-jonas"},
+        headers={"Authorization": "Bearer xoxp-emu-jon"},
         timeout=5,
     )
     assert hidden.status_code == 404 and "Hotfix" not in hidden.text
@@ -286,11 +288,11 @@ def test_source_records_land_through_the_push_resource_on_the_persons_agent(
     slack_kit: Kit, live_emulator: LiveEmulator
 ) -> None:
     lake = MemoryLake()
-    landed = _land(slack_kit, live_emulator, lake, "xoxp-emu-ann")
+    landed = _land(slack_kit, live_emulator, lake, "xoxp-emu-ada")
     record = next(
         r
         for r in build_source_records(landed.records, slack_kit.texts, lake).records
-        if r.author_id == ANN
+        if r.author_id == ADA
     )
     model = slack_kit.manifest().require_ingestion_model()
     entities = (
@@ -299,26 +301,28 @@ def test_source_records_land_through_the_push_resource_on_the_persons_agent(
         .entities
     )
     (agent,) = entities["Agent"]
-    assert agent == {"agent_id": "ann.becker@kestrel-pumps.example", "slack_id": ANN}
+    assert agent == {"agent_id": "ada.holm@orchard-labs.example", "slack_id": ADA}
     (source,) = entities["SourceRecord"]
     assert source["channel_id"] == record.container["channel_id"]
     assert "zone_key" not in source and "container" not in source
     ((source, target, props),) = entities[("SourceRecord", "Agent", "wasAttributedTo")]
     assert source["source_record_id"] == record.source_record_id
-    assert target["agent_id"] == "ann.becker@kestrel-pumps.example"
+    assert target["agent_id"] == "ada.holm@orchard-labs.example"
     assert props == {"role": "author"}
 
     user = next(r.record for r in landed.records if r.resource == "users")
     assert user is not None
     (person,) = model.fetch_resource("users").cast_document(user).entities["Agent"]
     assert person["agent_id"] == person["email"] == user["profile"]["email"]
+    assert person["label"] == user["profile"]["real_name"] == "Ada Holm"
+    assert person["title"] == "Support lead"
 
 
 def test_every_message_is_posted_in_its_conversation_and_its_episode_knows_it(
     slack_kit: Kit, live_emulator: LiveEmulator
 ) -> None:
     lake = MemoryLake()
-    landed = _land(slack_kit, live_emulator, lake, "xoxp-emu-ann")
+    landed = _land(slack_kit, live_emulator, lake, "xoxp-emu-ada")
     records = build_source_records(landed.records, slack_kit.texts, lake).records
     model = slack_kit.manifest().require_ingestion_model()
     resource = model.fetch_resource("source_records")
@@ -362,16 +366,16 @@ def test_episodes_carry_the_threads_earlier_messages(
     slack_kit: Kit, live_emulator: LiveEmulator
 ) -> None:
     lake = MemoryLake()
-    landed = _land(slack_kit, live_emulator, lake, "xoxp-emu-ann")
+    landed = _land(slack_kit, live_emulator, lake, "xoxp-emu-ada")
     records = build_source_records(landed.records, slack_kit.texts, lake).records
     episodes = {e.source_id: e for e in build_episodes(records, lake, context_window=5)}
     s4 = episodes[f"slack:{SUPPORT}:{_ts(live_emulator, 'S4')}"]
-    assert s4.text.startswith("Correction: the controller runs firmware 3.0")
+    assert s4.text.startswith("Correction: the sync worker runs build 3.0")
     assert [c.source_id for c in s4.context] == [
         f"slack:{SUPPORT}:{_ts(live_emulator, m)}" for m in ("S1", "S2", "S3")
     ]
     assert s4.reference_time == "2026-10-14T10:00:00.000000Z"
-    assert s4.metadata["author_key"] == "ravi.menon@kestrel-pumps.example"
+    assert s4.metadata["author_key"] == "raj.iyer@orchard-labs.example"
     ambiguous = episodes[f"slack:{SUPPORT}:{_ts(live_emulator, 'S8')}"]
     assert ambiguous.context == []
     edited = episodes[f"slack:{SUPPORT}:{_ts(live_emulator, 'S9')}"]
@@ -395,7 +399,7 @@ def test_slacks_access_data_is_cast_as_its_own_graph_elements(
     slack_kit: Kit, live_emulator: LiveEmulator
 ) -> None:
     lake = MemoryLake()
-    result = _land(slack_kit, live_emulator, lake, "xoxp-emu-ann")
+    result = _land(slack_kit, live_emulator, lake, "xoxp-emu-ada")
     cast = _cast(slack_kit, result, lake)
     accounts = {a["slack_id"]: a for a in cast["SlackAccount"]}
     assert len(accounts) == len(cast["SlackAccount"]) == 9  # one doc per account
@@ -414,11 +418,11 @@ def test_slacks_access_data_is_cast_as_its_own_graph_elements(
     ]
     assert all(type(a[f]) is bool for a in accounts.values() for f in flags)
     assert {a["team_id"] for a in accounts.values()} == {SLACK_INSTALLATION}
-    assert accounts["U0OLAFBRA"]["deleted"] is True
-    assert accounts["U0NORALIN"]["is_ultra_restricted"] is True
+    assert accounts["U0OTTOKLE"]["deleted"] is True
+    assert accounts["U0NOAFISH"]["is_ultra_restricted"] is True
     assert (
-        accounts["U0KOPSBOT"]["is_bot"] is True
-        and accounts["U0KOPSBOT"]["email"] is None
+        accounts["U0OOPSBOT"]["is_bot"] is True
+        and accounts["U0OOPSBOT"]["email"] is None
     )
     channels = {c["channel_id"]: c for c in cast["Channel"] if "is_im" in c}
     assert set(channels) == ANNS
@@ -433,10 +437,10 @@ def test_slacks_access_data_is_cast_as_its_own_graph_elements(
         (a["slack_id"], c["channel_id"])
         for a, c, _ in cast[("SlackAccount", "Channel", "memberOf")]
     }
-    assert ("U0TOMASRZ", SUPPORT) in member_of and ("U0KOPSBOT", SUPPORT) in member_of
-    assert not any(a == "U0OLAFBRA" for a, _ in member_of)  # deactivated: in none
-    assert (JONAS, INCIDENT) not in member_of  # he left it
-    assert (JONAS, RELEASES) not in member_of  # he reads it without joining
+    assert ("U0TEOALVA", SUPPORT) in member_of and ("U0OOPSBOT", SUPPORT) in member_of
+    assert not any(a == "U0OTTOKLE" for a, _ in member_of)  # deactivated: in none
+    assert (JON, INCIDENT) not in member_of  # he left it
+    assert (JON, RELEASES) not in member_of  # he reads it without joining
     assert {g["handle"] for g in cast["UserGroup"]} == {
         "support-team",
         "incident-responders",
@@ -445,13 +449,13 @@ def test_slacks_access_data_is_cast_as_its_own_graph_elements(
         (a["slack_id"], g["usergroup_id"])
         for a, g, _ in cast[("SlackAccount", "UserGroup", "inGroup")]
     }
-    assert ("U0LENAHOF", "S0INCIDENT") in in_group
+    assert ("U0LEAHNOV", "S0INCIDENT") in in_group
     account_of = {
         (a["slack_id"], p["agent_id"])
         for a, p, _ in cast[("SlackAccount", "Agent", "accountOf")]
     }
-    assert (RAVI, "ravi.menon@kestrel-pumps.example") in account_of
-    assert not any(a == "U0KOPSBOT" for a, _ in account_of)  # no email, no Agent
+    assert (RAJ, "raj.iyer@orchard-labs.example") in account_of
+    assert not any(a == "U0OOPSBOT" for a, _ in account_of)  # no email, no Agent
 
 
 def test_a_bot_token_lands_only_its_conversations(
@@ -468,14 +472,14 @@ def test_a_deactivated_token_lands_nothing(
     slack_kit: Kit, live_emulator: LiveEmulator
 ) -> None:
     with pytest.raises(APIBodyError) as caught:
-        _land(slack_kit, live_emulator, MemoryLake(), "xoxp-emu-olaf")
+        _land(slack_kit, live_emulator, MemoryLake(), "xoxp-emu-otto")
     assert caught.value.code == "account_inactive"
 
 
 def test_the_cli_lands_slack_with_no_authorization_output(
     live_emulator: LiveEmulator, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("SLACK_SOURCE_TOKEN", "xoxp-emu-ann")
+    monkeypatch.setenv("SLACK_SOURCE_TOKEN", "xoxp-emu-ada")
     index = tmp_path / "landed.jsonl"
     result = CliRunner().invoke(
         main,
@@ -513,7 +517,7 @@ FLAGS_AND_STAMPS = {
 
 
 def _world_at(start: str, **changes: Any) -> World:
-    raw = load_world(name="support").model_dump(mode="json")
+    raw = load_world(WORLDS / "access.yaml").model_dump(mode="json")
     raw["start"] = start
     raw.update(changes)
     return World.model_validate(raw)
@@ -522,9 +526,9 @@ def _world_at(start: str, **changes: Any) -> World:
 def test_a_membership_a_later_run_no_longer_lands_goes_stale(slack_kit: Kit) -> None:
     with serve(create_app(_world_at("2026-10-15T10:00:00Z"))) as live:
         lake = MemoryLake()
-        first = _land(slack_kit, live, lake, "xoxp-emu-ann")
-        live.emulator.set_time(datetime(2026, 10, 15, 18, 0, tzinfo=UTC))  # Jonas left
-        second = _land(slack_kit, live, lake, "xoxp-emu-ann")
+        first = _land(slack_kit, live, lake, "xoxp-emu-ada")
+        live.emulator.set_time(datetime(2026, 10, 15, 18, 0, tzinfo=UTC))  # Jon left
+        second = _land(slack_kit, live, lake, "xoxp-emu-ada")
     assert len({r.run_at for r in first.records}) == 1  # one stamp per run
     before, after = _cast(slack_kit, first, lake), _cast(slack_kit, second, lake)
 
@@ -535,11 +539,11 @@ def test_a_membership_a_later_run_no_longer_lands_goes_stale(slack_kit: Kit) -> 
     (stale,) = [
         props
         for account, channel, props in before[("SlackAccount", "Channel", "memberOf")]
-        if (account["slack_id"], channel["channel_id"]) == (JONAS, INCIDENT)
+        if (account["slack_id"], channel["channel_id"]) == (JON, INCIDENT)
     ]
     assert stale["seen_at"] == incident(before) == "2026-10-15T10:00:00.000000Z"
     assert incident(after) == "2026-10-15T18:00:00.000000Z" != stale["seen_at"]
-    assert (JONAS, INCIDENT) not in {
+    assert (JON, INCIDENT) not in {
         (a["slack_id"], c["channel_id"])
         for a, c, _ in after[("SlackAccount", "Channel", "memberOf")]
     }
@@ -550,7 +554,7 @@ def test_a_membership_a_later_run_no_longer_lands_goes_stale(slack_kit: Kit) -> 
 
 
 def test_a_container_whose_list_is_empty_is_stamped(slack_kit: Kit) -> None:
-    groups = load_world(name="support").model_dump(mode="json")["user_groups"]
+    groups = load_world(WORLDS / "access.yaml").model_dump(mode="json")["user_groups"]
     groups.append(
         {"id": "S0EMPTY01", "handle": "nobody", "name": "Nobody", "members": []}
     )
@@ -558,7 +562,7 @@ def test_a_container_whose_list_is_empty_is_stamped(slack_kit: Kit) -> None:
         create_app(_world_at("2026-10-16T09:00:00Z", user_groups=groups))
     ) as live:
         lake = MemoryLake()
-        result = _land(slack_kit, live, lake, "xoxp-emu-ann")
+        result = _land(slack_kit, live, lake, "xoxp-emu-ada")
     cast = _cast(slack_kit, result, lake)
     (empty,) = [g for g in cast["UserGroup"] if g["usergroup_id"] == "S0EMPTY01"]
     assert empty["members_seen_at"] == "2026-10-16T09:00:00.000000Z"
@@ -580,7 +584,7 @@ def test_the_kit_lands_with_exactly_the_presets_documented_scopes(
     listed = describe.split("Scopes: ", 1)[1].split(". ", 1)[0]
     scopes = [s.strip() for s in listed.split(",")]
     assert "users:read.email" in scopes and "im:history" in scopes
-    token = live_emulator.emulator.issue("ann", scopes)
+    token = live_emulator.emulator.issue("ada", scopes)
     result = _land(slack_kit, live_emulator, MemoryLake(), token.value)
     assert DM not in _ids(result, "channels") and GROUP_DM in _ids(result, "channels")
 
@@ -591,7 +595,7 @@ def test_only_slacks_system_subtypes_are_skipped(slack_kit: Kit) -> None:
         {
             "channel": SUPPORT,
             "ts": "1792141200.000001",
-            "user": ANN,
+            "user": ADA,
             "text": "Hi.",
             "subtype": subtype,
         }
@@ -638,7 +642,7 @@ def test_native_access_types_are_cast_once_per_identity_and_never_as_stubs(
     slack_kit: Kit, live_emulator: LiveEmulator
 ) -> None:
     lake = MemoryLake()
-    cast = _cast(slack_kit, _land(slack_kit, live_emulator, lake, "xoxp-emu-ann"), lake)
+    cast = _cast(slack_kit, _land(slack_kit, live_emulator, lake, "xoxp-emu-ada"), lake)
     for kind, identity in FLAGS_AND_STAMPS.items():
         ids = [d[identity] for d in cast[kind]]
         assert len(ids) == len(set(ids)), kind
@@ -650,7 +654,7 @@ def test_each_message_and_reply_record_has_its_conversation_as_container(
 ) -> None:
     assert slack_kit.content_resources == {"history", "replies"}
     lake = MemoryLake()
-    landed = _land(slack_kit, live_emulator, lake, "xoxp-emu-ann")
+    landed = _land(slack_kit, live_emulator, lake, "xoxp-emu-ada")
 
     containers = record_containers(slack_kit, landed.records, lake)
     containers = {
@@ -678,7 +682,7 @@ def test_each_conversation_and_membership_record_is_in_its_conversation(
         "channel_members",
     }
     lake = MemoryLake()
-    landed = _land(slack_kit, live_emulator, lake, "xoxp-emu-ann")
+    landed = _land(slack_kit, live_emulator, lake, "xoxp-emu-ada")
 
     containers = record_containers(slack_kit, landed.records, lake)
 

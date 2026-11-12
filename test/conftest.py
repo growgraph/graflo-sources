@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from graflo_sources.emulator.world import World, load_world
 from graflo_sources.kit import Kit, load_kit
 
 pytest_plugins = ["graflo_sources.emulator.pytest_plugin"]
@@ -29,7 +30,13 @@ def pytest_collection_modifyitems(
 
 
 KITS = Path(__file__).resolve().parent.parent / "kits"
+WORLDS = Path(__file__).resolve().parent / "worlds"
 INSTALLATION = "T-LARK01"
+
+
+@pytest.fixture
+def emulator_world() -> World:
+    return load_world(WORLDS / "base.yaml")
 
 
 @pytest.fixture
@@ -37,7 +44,7 @@ def example_kit() -> Kit:
     return load_kit(KITS / "example")
 
 
-SLACK_INSTALLATION = "T0KESTREL"
+SLACK_INSTALLATION = "T0ORCHARD"
 
 
 @pytest.fixture

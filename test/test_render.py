@@ -15,12 +15,12 @@ from graflo_sources.render import (
 
 def test_html_block_elements_become_paragraphs_and_br_a_line() -> None:
     text = render(
-        "<p>The pump <b>stops</b>\n after   ten minutes.</p><div>Line one<br>line two</div>"
+        "<p>The sync <b>stops</b>\n after   ten minutes.</p><div>Line one<br>line two</div>"
         "<ul><li>first</li><li>second</li></ul>",
         "html",
     )
     assert text == (
-        "The pump stops after ten minutes.\n\nLine one\nline two\n\nfirst\n\nsecond"
+        "The sync stops after ten minutes.\n\nLine one\nline two\n\nfirst\n\nsecond"
     )
 
 
@@ -49,15 +49,15 @@ def test_html_pre_keeps_its_whitespace() -> None:
 
 def test_markdown_loses_heading_markers_emphasis_and_link_syntax() -> None:
     found = markdown_blocks(
-        "# Symptom #\n\nThe **P-200** stops after _ten_ minutes; see "
+        "# Symptom #\n\nThe **sync** stops after _ten_ minutes; see "
         "[the log](https://example.com/log) and ![a photo](p.png).\n\n"
-        "Site\n====\n\n`firmware 3.0` is *installed*, ~~3.1~~ is not. \\*literal\\*"
+        "Site\n====\n\n`build 3.0` is *installed*, ~~3.1~~ is not. \\*literal\\*"
     )
     assert found == [
         Block(text="Symptom", heading=1),
-        Block(text="The P-200 stops after ten minutes; see the log and a photo."),
+        Block(text="The sync stops after ten minutes; see the log and a photo."),
         Block(text="Site", heading=1),
-        Block(text="firmware 3.0 is installed, 3.1 is not. *literal*"),
+        Block(text="build 3.0 is installed, 3.1 is not. *literal*"),
     ]
 
 
@@ -117,7 +117,7 @@ def test_anchors_survive_a_section_inserted_above_and_repeat_by_occurrence() -> 
         return [a for a, _ in sections(markdown_blocks(markdown), headings=True)]
 
     before = anchors("# Symptom\nStops.\n\n# Next\nCheck.")
-    after = anchors("# Site\nBerlin.\n\n# Symptom\nStops.\n\n# Next\nCheck.")
+    after = anchors("# Site\nOslo.\n\n# Symptom\nStops.\n\n# Next\nCheck.")
     assert before == ["symptom", "next"] and after == ["site", "symptom", "next"]
     assert anchors("# Note\na\n\n# Note\nb\n\n## Note 2\nc") == [
         "note",

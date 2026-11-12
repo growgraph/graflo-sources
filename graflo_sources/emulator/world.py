@@ -13,14 +13,11 @@ edit or event becomes visible once the clock reaches it.
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from importlib import resources
 from pathlib import Path
 from typing import Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
-
-DEFAULT_WORLD = "larkspur.yaml"
 
 
 class _Model(BaseModel):
@@ -116,6 +113,7 @@ class Person(_Model):
     Attributes:
         key: World-internal key, used by containers, messages and tokens.
         name: Display name.
+        title: Job title, served as a Slack profile's ``title``.
         email: Email address; a reserved example domain.
         email_hidden: Façades omit the email, as providers do on request.
         handles: The person's id per façade; a person is an account on the
@@ -126,6 +124,7 @@ class Person(_Model):
 
     key: str = Field(min_length=1)
     name: str
+    title: str | None = None
     email: str | None = None
     email_hidden: bool = False
     handles: dict[str, str] = Field(default_factory=dict)
@@ -896,36 +895,7 @@ class World(_Model):
         )
 
 
-def packaged_worlds() -> list[str]:
-    """Names of the worlds shipped with the emulator."""
-    folder = resources.files("graflo_sources.emulator").joinpath("worlds")
-    return sorted(
-        item.name.removesuffix(".yaml")
-        for item in folder.iterdir()
-        if item.name.endswith(".yaml")
-    )
-
-
-def load_world(path: str | Path | None = None, *, name: str | None = None) -> World:
-    """Read a world file, or the packaged world *name*; ``larkspur`` by default.
-
-    Raises:
-        ValueError: Both *path* and *name* are given, or no packaged world has
-            that name.
-    """
-    if path is not None and name is not None:
-        raise ValueError("pass a world path or a packaged world name, not both")
-    if path is not None:
-        text = Path(path).read_text(encoding="utf-8")
-    else:
-        name = name or DEFAULT_WORLD.removesuffix(".yaml")
-        if name not in packaged_worlds():
-            raise ValueError(
-                f"no packaged world {name!r}; have {', '.join(packaged_worlds())}"
-            )
-        text = (
-            resources.files("graflo_sources.emulator")
-            .joinpath("worlds", f"{name}.yaml")
-            .read_text(encoding="utf-8")
-        )
+def load_world(path: str | Path) -> World:
+    """Read and validate a world file."""
+    text = Path(path).read_text(encoding="utf-8")
     return World.model_validate(yaml.safe_load(text))
