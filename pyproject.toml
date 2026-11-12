@@ -33,7 +33,7 @@ license = "Apache-2.0"
 name = "graflo-sources"
 readme = "README.md"
 requires-python = ">=3.11"
-version = "0.1.1"
+version = "0.1.2"
 
 [project.optional-dependencies]
 # `graflo-sources-emulator` and the pytest fixtures.
