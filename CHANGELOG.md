@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **When a record was written:** the Slack, Jira and example kits' `SourceRecord` declares
+  `written_at` and lands it from each record's `written_at`, beside `retrieved_at`.
 - **Job titles:** a world person's optional `title` is served as the Slack profile's `title`; the
   Slack kit lands it on `Agent` (with the display name as `label`) and on `SlackAccount` (with
   `real_name`).

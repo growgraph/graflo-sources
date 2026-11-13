@@ -609,6 +609,7 @@ def test_restricted_records_land_with_their_container_fields(
         "visibility_type": "role",
         "visibility_id": "10002",
     }
+    assert source["written_at"] == record.written_at
     assert "zone_key" not in source
 
 

@@ -161,6 +161,7 @@ schema:
                 -   {name: source_uri, type: STRING}
                 -   {name: media_type, type: STRING}
                 -   {name: content_hash, type: STRING}
+                -   {name: written_at, type: DATETIME}
                 -   {name: retrieved_at, type: DATETIME}
                 -   {name: lake_key, type: STRING}
                 -   {name: lake_pointer, type: STRING}
@@ -445,6 +446,7 @@ ingestion_model:
                 source_uri: source_uri
                 media_type: media_type
                 content_hash: content_hash
+                written_at: written_at
                 retrieved_at: retrieved_at
                 lake_key: lake_key
                 lake_pointer: lake_pointer

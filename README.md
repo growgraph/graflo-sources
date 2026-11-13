@@ -31,7 +31,7 @@ uv sync --group dev --extra emulator
 2. **Records.** `build_source_records()` reads the landed records back from the lake and emits one
    SourceRecord record per text unit declared in `texts.yaml`: `source_record_id`, `source_uri`
    (the provider permalink), `lake_key` and `lake_pointer`, `media_type`, `content_hash`,
-   `retrieved_at`, `author_id`, `author_key`, `role`, `thread_id`, `container`, `subject`. The kit
+   `retrieved_at`, `written_at`, `author_id`, `author_key`, `role`, `thread_id`, `container`, `subject`. The kit
    manifest lands them through its `source_records` push connector as `SourceRecord` and
    `wasAttributedTo`. `subject` is the vertex the unit is about: `vertex_type`, `key` (identity
    field -> value) and `label`; `None` when the kit declares none or a key path does not resolve.
