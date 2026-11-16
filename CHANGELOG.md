@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Document edition date** (`graflo_sources.documents.read_document`): a Markdown document's sections
+  without its front-matter, and its front-matter `date` or `edition` as every section's `written_at`
+  (ISO 8601 UTC); `None` when it declares none, `DocumentError` when malformed.
 - **When a record was written:** the Slack, Jira and example kits' `SourceRecord` declares
   `written_at` and lands it from each record's `written_at`, beside `retrieved_at`.
 - **Job titles:** a world person's optional `title` is served as the Slack profile's `title`; the

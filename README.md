@@ -142,6 +142,16 @@ unsplit text, the anchor otherwise). The record points at that object with `lake
 and `content_hash` over exactly that text; `build_episodes()` checks it as for any unit. An unchanged
 body re-pulled lands on the keys it has.
 
+### Documents
+
+`read_document(text, max_chars=...)` (`graflo_sources.documents`) cuts a Markdown document into
+sections as `split: headings` does and returns its edition date as `written_at`, for every section
+record and as each episode's `reference_time`. The date comes from YAML front-matter (first line
+`---`, closed by `---` or `...`), key `date` or `edition`, never both: an ISO 8601 date (start of that
+day, UTC) or a datetime with a UTC offset, written as `YYYY-MM-DDTHH:MM:SS.ffffffZ`. Without it,
+`written_at` is `None` (unknown). The front-matter is never part of a section; a malformed one, or a
+date that does not parse, raises `DocumentError`.
+
 ## The Slack kit
 
 `kits/slack/` reads `users.list`, `conversations.list` (public and private channels, group DMs and
