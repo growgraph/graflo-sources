@@ -685,3 +685,27 @@ def test_signin_opens_the_channel_page(client: TestClient) -> None:
     )
     assert response.status_code == 303 and response.headers["location"] == page
     assert "Oslo sync is down again" in client.get(page).text
+
+
+def test_the_home_page_lists_the_conversations_the_reader_opens(
+    client: TestClient,
+) -> None:
+    ada = client.get("/slack/", headers=bearer("xoxp-emu-ada"))
+    jon = client.get("/slack/", headers=bearer("xoxp-emu-jon"))
+    assert ada.status_code == jon.status_code == 200
+    assert f'href="/slack/archives/{INCIDENT}"' in ada.text
+    assert f'href="/slack/archives/{SUPPORT}"' in jon.text
+    assert INCIDENT not in jon.text
+    assert client.get("/slack/").status_code == 401
+
+
+def test_signin_without_a_page_opens_the_home_page(client: TestClient) -> None:
+    for extra in ({}, {"next": "https://elsewhere.example/"}):
+        response = client.get(
+            "/slack/signin",
+            params={"token": "xoxp-emu-jon", **extra},
+            follow_redirects=False,
+        )
+        assert response.status_code == 303
+        assert response.headers["location"] == "/slack/"
+    assert f'href="/slack/archives/{SUPPORT}"' in client.get("/slack/").text

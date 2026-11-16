@@ -1,7 +1,7 @@
 # The Slack façade's wire contract: an OpenAPI 3.1 excerpt, written by hand
 # from the Slack Web API method documentation (each operation links its page;
 # read 2026-10). Only the methods, arguments and fields the façade serves.
-# The archives (conversation and message) and signin pages are the emulator's,
+# The home, archives (conversation and message) and signin pages are the emulator's,
 # not Web API methods.
 openapi: 3.1.0
 info:
@@ -95,6 +95,12 @@ paths:
                     content:
                         text/html: {}
     /slack/archives/{channel}/{message}:
+        get:
+            responses:
+                '200':
+                    content:
+                        text/html: {}
+    /slack/:
         get:
             responses:
                 '200':

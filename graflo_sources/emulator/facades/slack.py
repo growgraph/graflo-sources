@@ -25,8 +25,12 @@ Under ``/slack``:
   oldest first, each thread folded under its parent, each message linking to
   its permalink; read as ``conversations.history`` is.
 * ``GET /archives/{channel}/p{digits}`` -- the message page, as HTML.
+* ``GET /`` -- the home page: the conversations whose page the caller opens,
+  each linking to it.
+* ``GET /signin?token=`` -- sets the cookie, then opens ``next`` (a
+  conversation or message page) or the home page.
 
-Both pages read the token in the ``Authorization`` header or the
+The pages read the token in the ``Authorization`` header or the
 ``emu_slack_token`` cookie, which ``GET /signin?token=`` sets.
 
 Who reads what is Slack's rule. A conversation's members read it; a full
@@ -735,6 +739,21 @@ class SlackFacade:
                 "message": self.message(emulator, view, threads),
             }
 
+        @router.get("/", response_class=HTMLResponse)
+        def home_page(
+            request: Request,
+            authorization: str | None = Header(default=None),
+        ) -> HTMLResponse:
+            if authorization is None and TOKEN_COOKIE in request.cookies:
+                authorization = f"Bearer {request.cookies[TOKEN_COOKIE]}"
+            try:
+                token = self._admit(
+                    emulator, authorization, ["channels:history"], "read", None
+                )
+            except EmulatorError as error:
+                return _error_page(error)
+            return HTMLResponse(self._render_home(emulator, token))
+
         @router.get("/archives/{channel}", response_class=HTMLResponse)
         def channel_page(
             request: Request,
@@ -783,20 +802,14 @@ class SlackFacade:
             token: str, next_page: str | None = Query(default=None, alias="next")
         ) -> Response:
             try:
-                held = emulator.authenticate(f"Bearer {token}", "channels:history")
+                emulator.authenticate(f"Bearer {token}", "channels:history")
             except EmulatorError as error:
                 return _error_page(error)
-            if next_page is not None and next_page.startswith(
+            if next_page is None or not next_page.startswith(
                 self.prefix + "/archives/"
             ):
-                reply: Response = RedirectResponse(next_page, status_code=303)
-            else:
-                who = (
-                    emulator.world.person(held.person).name if held.person else "an app"
-                )
-                reply = HTMLResponse(
-                    _document("Signed in", f"<p>Signed in as {html.escape(who)}.</p>")
-                )
+                next_page = self.prefix + "/"
+            reply = RedirectResponse(next_page, status_code=303)
             reply.set_cookie(TOKEN_COOKIE, token, httponly=True, samesite="lax")
             return reply
 
@@ -820,6 +833,44 @@ class SlackFacade:
             f"<ol>{items}</ol>"
         )
         return _document(title, body)
+
+    def _render_home(self, emulator: Emulator, token: Token) -> str:
+        """The conversations whose page *token* opens: channels by name, then
+        direct messages, each linking to its conversation page."""
+        now = emulator.now()
+        opened = [
+            c
+            for c in self.conversations(emulator)
+            if f"{CONVERSATION_TYPES[self.conversation_type(emulator, c)]}:history"
+            in token.scopes
+            and self.can_read(emulator, token, c)
+        ]
+        opened.sort(key=lambda c: (c.kind != "channel", c.name))
+        items = "".join(
+            f'<li><a href="{self.prefix}/archives/{html.escape(c.id)}">'
+            f"{html.escape(_channel_title(c))}</a>"
+            + "".join(
+                f" <time>{note}</time>"
+                for note, shown in (
+                    (
+                        "private",
+                        self.conversation_type(emulator, c) == "private_channel",
+                    ),
+                    ("archived", c.archived_at(now)),
+                )
+                if shown
+            )
+            + "</li>"
+            for c in opened
+        )
+        world = emulator.world
+        who = world.person(token.person).name if token.person else "an app"
+        body = (
+            f"<h1>{html.escape(world.installation.name)}</h1>"
+            f'<p class="where">Signed in as {html.escape(who)}</p>'
+            f"<ol>{items}</ol>"
+        )
+        return _document(world.installation.name, body)
 
     def _render_channel(self, emulator: Emulator, channel: Container) -> str:
         """The conversation as it stands now: top-level messages oldest first,

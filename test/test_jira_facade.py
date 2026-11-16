@@ -892,3 +892,25 @@ def test_signin_opens_the_project_page(client: TestClient) -> None:
     assert response.status_code == 303
     assert response.headers["location"] == "/jira/projects/SEC/issues"
     assert ">SEC-7<" in client.get("/jira/projects/SEC/issues").text
+
+
+def test_the_home_page_lists_the_projects_the_reader_opens(client: TestClient) -> None:
+    raj = client.get("/jira/", headers=bearer("jira-emu-raj"))
+    jon = client.get("/jira/", headers=bearer("jira-emu-jon"))
+    assert raj.status_code == jon.status_code == 200
+    assert '<a href="/jira/projects/SEC/issues">SEC</a>' in raj.text
+    assert '<a href="/jira/projects/SUP/issues">SUP</a>' in jon.text
+    assert "/jira/projects/SEC/" not in jon.text
+    assert client.get("/jira/").status_code == 401
+
+
+def test_signin_without_a_page_opens_the_home_page(client: TestClient) -> None:
+    for extra in ({}, {"next": "https://elsewhere.example/"}):
+        response = client.get(
+            "/jira/signin",
+            params={"token": "jira-emu-jon", **extra},
+            follow_redirects=False,
+        )
+        assert response.status_code == 303
+        assert response.headers["location"] == "/jira/"
+    assert ">SUP<" in client.get("/jira/").text

@@ -36,8 +36,12 @@ Under ``/jira`` (the site root; the API is under ``/rest/api/3``):
   the project the caller may read, by key, each linking to its issue page; a
   project the caller may not browse answers as an absent one does.
 * ``GET /browse/{issueIdOrKey}`` -- the issue page, as HTML.
+* ``GET /`` -- the home page: the projects whose page the caller opens, each
+  with the number of its issues the caller reads.
+* ``GET /signin?token=`` -- sets the cookie, then opens ``next`` (a project or
+  issue page) or the home page.
 
-Both pages read the token in the ``Authorization`` header or the
+The pages read the token in the ``Authorization`` header or the
 ``emu_jira_token`` cookie, which ``GET /signin?token=`` sets.
 
 Every read is filtered by the caller as :mod:`.jira_access` states: browse the
@@ -2015,6 +2019,19 @@ class JiraFacade:
                 )
             return self.check_permissions(emulator, person, body)
 
+        @router.get("/", response_class=HTMLResponse)
+        def home_page(
+            request: Request,
+            authorization: str | None = Header(default=None),
+        ) -> HTMLResponse:
+            if authorization is None and TOKEN_COOKIE in request.cookies:
+                authorization = f"Bearer {request.cookies[TOKEN_COOKIE]}"
+            try:
+                token = self._authenticate(emulator, authorization)
+            except EmulatorError as error:
+                return _error_page(error)
+            return HTMLResponse(self._render_home(emulator, token))
+
         @router.get("/projects/{projectIdOrKey}/issues", response_class=HTMLResponse)
         def project_issues(
             request: Request,
@@ -2050,24 +2067,42 @@ class JiraFacade:
             token: str, next_page: str | None = Query(default=None, alias="next")
         ) -> Response:
             try:
-                held = self._authenticate(emulator, f"Bearer {token}")
+                self._authenticate(emulator, f"Bearer {token}")
             except EmulatorError as error:
                 return _error_page(error)
-            if next_page is not None and next_page.startswith(
+            if next_page is None or not next_page.startswith(
                 (self.prefix + "/browse/", self.prefix + "/projects/")
             ):
-                reply: Response = RedirectResponse(next_page, status_code=303)
-            else:
-                who = (
-                    emulator.world.person(held.person).name if held.person else "an app"
-                )
-                reply = HTMLResponse(
-                    _document("Signed in", f"<p>Signed in as {html.escape(who)}.</p>")
-                )
+                next_page = self.prefix + "/"
+            reply = RedirectResponse(next_page, status_code=303)
             reply.set_cookie(TOKEN_COOKIE, token, httponly=True, samesite="lax")
             return reply
 
         return router
+
+    def _render_home(self, emulator: Emulator, token: Token) -> str:
+        """The projects whose page *token* opens, by key, each with the number of
+        its issues the caller reads and a link to its project page."""
+        world = emulator.world
+        read: dict[str, int] = {}
+        for view in self.visible_issues(emulator, token):
+            read[view.project] = read.get(view.project, 0) + 1
+        rows = "".join(
+            f'<tr><td><a href="{self.prefix}/projects/{html.escape(p.key)}/issues">'
+            f"{html.escape(p.key)}</a></td>"
+            f"<td>{html.escape(p.name)}</td><td>{read.get(p.key, 0)}</td></tr>"
+            for p in sorted(world.projects, key=lambda p: p.key)
+            if self.can_browse(emulator, token, p)
+            or self.administers(emulator, token, p)
+        )
+        who = world.person(token.person).name if token.person else "an app"
+        body = (
+            f"<h1>{html.escape(world.installation.name)}</h1>"
+            f'<p class="where">Signed in as {html.escape(who)}</p>'
+            "<table><thead><tr><th>Key</th><th>Project</th><th>Issues</th></tr>"
+            f"</thead><tbody>{rows}</tbody></table>"
+        )
+        return _document(world.installation.name, body)
 
     def _render_project(
         self, emulator: Emulator, project: Project, token: Token

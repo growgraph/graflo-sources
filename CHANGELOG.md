@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Emulator pages:** `GET /slack/archives/{channel}` shows a conversation, threads folded, each
   message linking to its permalink; `GET /jira/projects/{key}/issues` lists the project's issues
   the caller reads. Each answers as its API read does for a caller who may not read it.
+- **Emulator home pages:** `GET /slack/` lists the conversations the signed-in reader opens and
+  `GET /jira/` their projects, each linking to its page; `signin` without a `next` page lands there.
 - **Kit field semantics**: Jira issue, project and application-role keys are grounded as
   `skos:notation`, and the names of issues (`summary`), projects, groups, roles, security
   levels, Slack channels and user groups as `schema:name`; a Slack user group's handle is a
