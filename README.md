@@ -1,4 +1,4 @@
-# graflo-sources
+# graflo-sources <img src="docs/assets/logo.png" alt="graflo-sources logo" height="32" width="32"/>
 
 Provider kits for [GraFlo](https://github.com/growgraph/graflo): what a SaaS API serves, declared
 as data, plus the small runtime that lands its records and turns their text into episodes, and an
