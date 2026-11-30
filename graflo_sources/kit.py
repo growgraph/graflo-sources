@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
@@ -91,6 +92,11 @@ class Kit(BaseModel):
     def provider(self) -> str:
         """The provider prefix of its unit ids."""
         return self.texts.provider
+
+    @property
+    def staleness(self) -> timedelta | None:
+        """See :attr:`TextsConfig.staleness`."""
+        return self.texts.staleness
 
     @property
     def content_resources(self) -> frozenset[str]:

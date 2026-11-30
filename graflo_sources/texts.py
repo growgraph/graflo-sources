@@ -9,6 +9,7 @@ item first, then on the record, then on its joined records.
 from __future__ import annotations
 
 import re
+from datetime import timedelta
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -284,6 +285,8 @@ class TextsConfig(_Model):
         people: Where an author's person key is read; ``None`` leaves
             ``author_key`` unset.
         units: The text units.
+        staleness: How far the landed access data may lag the provider when the
+            kit is pulled on its usual schedule; ``None`` states no window.
     """
 
     version: Literal["1"] = "1"
@@ -291,6 +294,14 @@ class TextsConfig(_Model):
     records: dict[str, RecordSpec] = Field(default_factory=dict)
     people: PeopleSpec | None = None
     units: list[TextUnitSpec] = Field(default_factory=list)
+    staleness: timedelta | None = None
+
+    @field_validator("staleness")
+    @classmethod
+    def _positive_window(cls, value: timedelta | None) -> timedelta | None:
+        if value is not None and value <= timedelta(0):
+            raise ValueError(f"staleness must be positive: {value}")
+        return value
 
     @field_validator("provider")
     @classmethod

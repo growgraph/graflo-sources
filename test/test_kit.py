@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import shutil
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
@@ -50,6 +51,11 @@ def test_the_source_record_carries_the_provenance_aspect_fields(name: str) -> No
     }
     kit_edge = edges[(edge.source, edge.target, edge.relation)]
     assert {f.name for f in kit_edge.properties} >= {"role"}
+
+
+@pytest.mark.parametrize("name", ["slack", "jira"])
+def test_the_access_kits_state_a_staleness_window(name: str) -> None:
+    assert load_kit(KITS / name).staleness == timedelta(days=1)
 
 
 def test_a_missing_descriptor_is_a_kit_error(tmp_path: Path) -> None:

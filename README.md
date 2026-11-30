@@ -109,6 +109,7 @@ people:                              # optional: author id -> person key, as `au
   resource: people
   id: id
   key: email
+staleness: P1D                       # optional: how far landed access data may lag the provider
 ```
 
 Paths are dot paths, resolved on the list item first, then on the record, then on each `join`ed

@@ -17,13 +17,12 @@ classifiers = [
   "Intended Audience :: Developers",
   "License :: OSI Approved :: Apache Software License",
   "Programming Language :: Python :: 3",
-  "Programming Language :: Python :: 3.11",
   "Programming Language :: Python :: 3.12",
   "Programming Language :: Python :: 3.13"
 ]
 dependencies = [
   "click>=8.2.0,<9",
-  "graflo>=1.22.0,<2",
+  "graflo[all]>=1.22.0,<2",
   "pydantic>=2.12.5",
   "pyyaml>=6.0"
 ]
@@ -32,7 +31,7 @@ keywords = ["api", "graflo", "ingestion", "property-graph", "saas"]
 license = "Apache-2.0"
 name = "graflo-sources"
 readme = "README.md"
-requires-python = ">=3.11"
+requires-python = ">=3.12"
 version = "0.1.3"
 
 [project.optional-dependencies]

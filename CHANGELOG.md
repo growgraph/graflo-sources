@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Staleness window:** `texts.yaml` may state `staleness` (an ISO 8601 duration, `Kit.staleness`),
+  how far the landed access data may lag the provider; the Slack and Jira kits state one day.
 - **Document edition date** (`graflo_sources.documents.read_document`): a Markdown document's sections
   without its front-matter, and its front-matter `date` or `edition` as every section's `written_at`
   (ISO 8601 UTC); `None` when it declares none, `DocumentError` when malformed.
@@ -90,6 +92,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Requires Python 3.12 or newer; depends on `graflo[all]`, since graflo ships its database
+  clients as extras.
 - Requires graflo 1.22.0 or later.
 - The emulator ships no world: `load_world(path)`, `create_app(world)` and
   `graflo-sources-emulator --world PATH` take a world file; `--world-name` is removed.

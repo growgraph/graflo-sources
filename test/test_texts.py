@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from datetime import timedelta
+
 import pytest
 from pydantic import ValidationError
 
@@ -25,6 +27,15 @@ def test_a_minimal_file_validates() -> None:
 def test_duplicate_unit_names_are_refused() -> None:
     with pytest.raises(ValidationError, match="duplicate"):
         TextsConfig.model_validate({"provider": "example", "units": [UNIT, UNIT]})
+
+
+def test_a_staleness_window_is_a_positive_iso_duration() -> None:
+    texts = TextsConfig.model_validate({"provider": "example", "staleness": "PT6H"})
+    assert texts.staleness == timedelta(hours=6)
+    assert TextsConfig.model_validate({"provider": "example"}).staleness is None
+    for bad in ("PT0S", "-PT1H", "soon"):
+        with pytest.raises(ValidationError):
+            TextsConfig.model_validate({"provider": "example", "staleness": bad})
 
 
 @pytest.mark.parametrize("provider", ["Example", "1x", "a b", ""])
