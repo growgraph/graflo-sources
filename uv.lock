@@ -429,6 +429,21 @@ wheels = [
 ]
 
 [[package]]
+name = "duckdb"
+version = "2.0.1"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/49/d8/ebb8ff07c617d1a8c25e7f7718a6955d2d5f7e539ec5219be1da478c0a42/duckdb-2.0.1.tar.gz", hash = "sha256:5b3f493140e35b75298ee0fc606d98e3065e8601e64fe81b09326de7a6fd68e0", size = 16997227, upload-time = "2026-11-20T13:35:52.22Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/04/85/8ab6983bde86459bc7cc6a9b0d6bd5eaafa5a7f73a4bb492126dc9971b68/duckdb-2.0.1-cp312-abi3-macosx_10_15_universal2.whl", hash = "sha256:4c70c88a9cfb4dc6d4b1892da39a2974e6b51b67845cc12e192a99ec4e41b211", size = 37990428, upload-time = "2026-11-20T13:35:34.134Z" },
+    { url = "https://files.pythonhosted.org/packages/03/5b/88790e943df7bb760ed6075f378e9b2792c743b0f3ce7700db15d6165e1a/duckdb-2.0.1-cp312-abi3-macosx_10_15_x86_64.whl", hash = "sha256:f9458590d4f88d3c862393e3f709c097dc61dcb68533cc895b5d91545736bed6", size = 20235203, upload-time = "2026-11-20T13:35:36.724Z" },
+    { url = "https://files.pythonhosted.org/packages/88/f3/3c0a8de9668307610439dab9c113f067252b4b2b35288409ebfb7c7478bb/duckdb-2.0.1-cp312-abi3-macosx_11_0_arm64.whl", hash = "sha256:68ff6c4ff3dda16762019db0591ee775954094c266f99e16212884a4e656009d", size = 18043168, upload-time = "2026-11-20T13:35:39.62Z" },
+    { url = "https://files.pythonhosted.org/packages/2c/d2/65e72713f60b02d93798f012faedf364e9cbc5e6b7ef123392872f779dfe/duckdb-2.0.1-cp312-abi3-manylinux_2_26_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:ba06918b64d4061bd9ed722dc10adf66f9a10f96426e2403db93a36f590ba3dc", size = 22209956, upload-time = "2026-11-20T13:35:42.236Z" },
+    { url = "https://files.pythonhosted.org/packages/0d/3e/da0560077b09e964a42c9e4ec735610aaf24e8f010aa46d33c3ef62760e1/duckdb-2.0.1-cp312-abi3-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:39ffeb136abed770a496e5592a464f18a07b1543e7ddb1ff6453215e179f1647", size = 24944619, upload-time = "2026-11-20T13:35:45.136Z" },
+    { url = "https://files.pythonhosted.org/packages/64/24/ef16dd65e70af5d8f8ea23a948f69354a86a13f47b8727a9c1d084e1fd67/duckdb-2.0.1-cp312-abi3-win_amd64.whl", hash = "sha256:67a7dab509897ec1f1d46283783edb8fdc005f02fde6e263fb77a8a3bf7f1b85", size = 16139439, upload-time = "2026-11-20T13:35:47.651Z" },
+    { url = "https://files.pythonhosted.org/packages/e4/3c/91080f5428794a647be62f18eb74e8592c08a23c566ec5eb3f7f7daafcc7/duckdb-2.0.1-cp312-abi3-win_arm64.whl", hash = "sha256:c73e8f28853c66d0590ec1bd35ee6ef837ccd50fa4b429149f79ec57e0f0556a", size = 15783028, upload-time = "2026-11-20T13:35:49.872Z" },
+]
+
+[[package]]
 name = "falkordb"
 version = "1.8.1"
 source = { registry = "https://pypi.org/simple" }
@@ -498,19 +513,17 @@ wheels = [
 
 [[package]]
 name = "graflo"
-version = "1.29.0"
+version = "1.31.1"
 source = { editable = "../graflo" }
 dependencies = [
     { name = "click" },
     { name = "ijson" },
     { name = "networkx" },
     { name = "pandas" },
-    { name = "pandas-stubs" },
     { name = "pydantic" },
     { name = "pydantic-settings" },
     { name = "rdflib" },
     { name = "requests" },
-    { name = "strenum" },
     { name = "suthing" },
     { name = "urllib3" },
     { name = "xmltodict" },
@@ -520,6 +533,7 @@ dependencies = [
 all = [
     { name = "boto3" },
     { name = "confluent-kafka" },
+    { name = "duckdb" },
     { name = "falkordb" },
     { name = "grafeo" },
     { name = "nebula3-python" },
@@ -538,11 +552,14 @@ requires-dist = [
     { name = "boto3", marker = "extra == 's3'", specifier = ">=1.35.0,<2" },
     { name = "click", specifier = ">=8.2.0,<9" },
     { name = "confluent-kafka", marker = "extra == 'kafka'", specifier = ">=2.6.0" },
-    { name = "duckdb", marker = "extra == 'bulk'", specifier = ">=1.1" },
+    { name = "duckdb", marker = "extra == 'bulk'", specifier = ">=1.3" },
+    { name = "duckdb", marker = "extra == 'parquet'", specifier = ">=1.3" },
     { name = "falkordb", marker = "extra == 'falkordb'", specifier = ">=1.0.9" },
+    { name = "flask", marker = "extra == 'dev'", specifier = ">=3" },
+    { name = "flask-cors", marker = "extra == 'dev'", specifier = ">=5" },
     { name = "grafeo", marker = "extra == 'grafeo'", specifier = ">=0.6.3,<0.7" },
     { name = "graflo", extras = ["all", "bulk"], marker = "extra == 'dev'" },
-    { name = "graflo", extras = ["arango", "falkordb", "grafeo", "kafka", "memgraph", "nebula", "neo4j", "postgres", "s3", "sparql", "sql"], marker = "extra == 'all'" },
+    { name = "graflo", extras = ["arango", "falkordb", "grafeo", "kafka", "memgraph", "nebula", "neo4j", "parquet", "postgres", "s3", "sparql", "sql"], marker = "extra == 'all'" },
     { name = "hypothesis", marker = "extra == 'dev'", specifier = ">=6.140.0" },
     { name = "ijson", specifier = ">=3.2.3,<4" },
     { name = "jsonschema", marker = "extra == 'dev'", specifier = ">=4.23.0" },
@@ -552,12 +569,13 @@ requires-dist = [
     { name = "mkdocs-material", marker = "extra == 'docs'", specifier = ">=9.6.12" },
     { name = "mkdocs-table-reader-plugin", marker = "extra == 'docs'", specifier = ">=3.1.0" },
     { name = "mkdocstrings", extras = ["python"], marker = "extra == 'docs'", specifier = ">=0.29.1" },
+    { name = "moto", extras = ["s3"], marker = "extra == 'dev'", specifier = ">=5.1" },
     { name = "nebula3-python", marker = "extra == 'nebula'", specifier = ">=3.8.3" },
     { name = "nebula5-python", marker = "extra == 'nebula'", specifier = ">=5.2.1" },
     { name = "neo4j", marker = "extra == 'neo4j'", specifier = ">=5.22.0,<6" },
     { name = "networkx", specifier = "~=3.3" },
     { name = "pandas", specifier = ">=2.0.3,<4" },
-    { name = "pandas-stubs", specifier = "==2.3.0.250703" },
+    { name = "pandas-stubs", marker = "extra == 'dev'", specifier = ">=2.3.0.250703,<4" },
     { name = "pre-commit", marker = "extra == 'dev'", specifier = ">=4.2.0" },
     { name = "properdocs", marker = "extra == 'docs'", specifier = ">=1.6.7" },
     { name = "psycopg2-binary", marker = "extra == 'postgres'", specifier = ">=2.9.11" },
@@ -576,8 +594,7 @@ requires-dist = [
     { name = "sparqlwrapper", marker = "extra == 'sparql'", specifier = ">=2.0.0" },
     { name = "sqlalchemy", marker = "extra == 'postgres'", specifier = ">=2.0.0" },
     { name = "sqlalchemy", marker = "extra == 'sql'", specifier = ">=2.0.0" },
-    { name = "strenum", specifier = ">=0.4.15" },
-    { name = "suthing", specifier = ">=0.6.1,<0.7" },
+    { name = "suthing", specifier = ">=0.7,<0.8" },
     { name = "svglib", marker = "extra == 'plot'", specifier = ">=2.2,<3" },
     { name = "ty", marker = "extra == 'dev'", specifier = ">=0.0.1a24" },
     { name = "urllib3", specifier = ">=2.0.0" },
@@ -585,7 +602,7 @@ requires-dist = [
     { name = "xmltodict", specifier = ">=0.14.2,<0.15" },
     { name = "zstandard", marker = "extra == 'bulk'", specifier = ">=0.23" },
 ]
-provides-extras = ["all", "arango", "bulk", "dev", "docs", "falkordb", "grafeo", "kafka", "memgraph", "nebula", "neo4j", "plot", "postgres", "s3", "sparql", "sql"]
+provides-extras = ["all", "arango", "bulk", "dev", "docs", "falkordb", "grafeo", "kafka", "memgraph", "nebula", "neo4j", "parquet", "plot", "postgres", "s3", "sparql", "sql"]
 
 [[package]]
 name = "graflo-sources"
@@ -1208,19 +1225,6 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/92/f5/9d753d85c4ea85b6d1c3735496ae5b416d7ef6905f1845c70e9521d124d9/pandas-3.1.0-cp315-cp315t-musllinux_1_2_x86_64.whl", hash = "sha256:dde9a55ecd3c4f9100ac50ab15e852e4c54fcf372d800e4495e0b2159a0122ab", size = 12916085, upload-time = "2026-10-22T11:56:56.084Z" },
     { url = "https://files.pythonhosted.org/packages/e6/f9/4a6965677477dbbb19f8881befb01b67eb6009809db73f7f1b7a0132faf1/pandas-3.1.0-cp315-cp315t-win_amd64.whl", hash = "sha256:3fe234bfb9999552dc54c45851752e56e163218d7663897dca950b4a7c32af39", size = 11267097, upload-time = "2026-10-22T11:56:58.479Z" },
     { url = "https://files.pythonhosted.org/packages/99/35/e60fd8228db4eb848802988dbc6e3a0f1a81c57f06ad95ebe4cd534fa655/pandas-3.1.0-cp315-cp315t-win_arm64.whl", hash = "sha256:f1a93c24175129bfc9922ef748ddae1d8137c743ed835e2615be329f606fed4d", size = 10597861, upload-time = "2026-10-22T11:57:00.776Z" },
-]
-
-[[package]]
-name = "pandas-stubs"
-version = "2.3.0.250703"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "numpy" },
-    { name = "types-pytz" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/ec/df/c1c51c5cec087b8f4d04669308b700e9648745a77cdd0c8c5e16520703ca/pandas_stubs-2.3.0.250703.tar.gz", hash = "sha256:fb6a8478327b16ed65c46b1541de74f5c5947f3601850caf3e885e0140584717", size = 103910, upload-time = "2025-07-02T17:49:11.667Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/75/cb/09d5f9bf7c8659af134ae0ffc1a349038a5d0ff93e45aedc225bde2872a3/pandas_stubs-2.3.0.250703-py3-none-any.whl", hash = "sha256:a9265fc69909f0f7a9cabc5f596d86c9d531499fed86b7838fd3278285d76b81", size = 154719, upload-time = "2025-07-02T17:49:10.697Z" },
 ]
 
 [[package]]
@@ -1896,7 +1900,7 @@ wheels = [
 
 [[package]]
 name = "suthing"
-version = "0.6.1"
+version = "0.7.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "pandas" },
@@ -1904,9 +1908,9 @@ dependencies = [
     { name = "pyyaml" },
     { name = "strenum" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/34/f6/9adffe12d876cb37211d1d05d4484516ab21d85ef937e3220fc9c8f8db50/suthing-0.6.1.tar.gz", hash = "sha256:b20f15bf922a60583905525a84c73888d3ad8686b6a0d629600a3132fe1a4563", size = 21231, upload-time = "2026-09-21T23:58:18.242Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/42/fd/bc236a51dba9bef0572f91d0f4f60f82ac0d829a9cd7c52d5d499e0fce2e/suthing-0.7.0.tar.gz", hash = "sha256:bd8c4e976da05ed6ec3f5355913007ee42ae2bae95327c71712f27db11d9f53d", size = 30539, upload-time = "2026-12-05T14:28:01.808Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/96/88/0df5a43ba110a4f68af512cdcdfe8ee621aa051fdb46ad2dba4f48de2244/suthing-0.6.1-py3-none-any.whl", hash = "sha256:7013e33bb96f14ceafe7444eb4e069079a8c185036c5f4e15d146774a3b90923", size = 26708, upload-time = "2026-09-21T23:58:19.104Z" },
+    { url = "https://files.pythonhosted.org/packages/89/0d/55001f25abe65295f8b0ce3e8492741e86532e42cd3b0dd847118b8dad75/suthing-0.7.0-py3-none-any.whl", hash = "sha256:527d8761112ed4c3671a99bad2e6ac9628c6da369063450c7d4bd1ea831f450e", size = 37711, upload-time = "2026-12-05T14:28:01.009Z" },
 ]
 
 [[package]]
@@ -1941,15 +1945,6 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/08/6f/8a7701adf1f539a893274358f12ba62773d5bb40920bfc53e0d852bfd576/ty-0.0.91-py3-none-win32.whl", hash = "sha256:b9f4bba8486a3d13babc11f8115369d0a0dc8bef127b7cf4f4c5eed9d4dbfa01", size = 13260545, upload-time = "2026-10-22T18:24:45.715Z" },
     { url = "https://files.pythonhosted.org/packages/fc/63/27c8051a72328ee81f47dace5e2c63e7db43bcae935db25a9dbd4d0e59b2/ty-0.0.91-py3-none-win_amd64.whl", hash = "sha256:5ac9eaf938e7fba4dd6c3358f852e6eb3127aa7bde0a76d9807c41f60ad73a29", size = 13759484, upload-time = "2026-10-22T18:24:48.111Z" },
     { url = "https://files.pythonhosted.org/packages/aa/a9/1f6c3694b7b33be4ae9a272f71a99a7dd27ec020c32a22049e9c0e79f576/ty-0.0.91-py3-none-win_arm64.whl", hash = "sha256:35820957639db1fb8c643273670967192c308038836005bdf3bfef111aff64a0", size = 13318343, upload-time = "2026-10-22T18:24:50.116Z" },
-]
-
-[[package]]
-name = "types-pytz"
-version = "2026.5.0.20261006"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/ba/47/b493f47f2dd0971db06459439ebdeb114cf95029188268099b331bbc4727/types_pytz-2026.5.0.20261006.tar.gz", hash = "sha256:1a522c2ec03aad8d4baaf97105958019ad51704b1e471c882d1c6ccea3e5e64b", size = 11073, upload-time = "2026-10-06T08:15:12.87Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/77/38/e375026fb4ff74fed6bdb84d7d336571d0603b6b9675751579cec84cfc9b/types_pytz-2026.5.0.20261006-py3-none-any.whl", hash = "sha256:9e4a893b362a8eed4e10a348c80603ade65bdb3819419e589364afafe2ea08b1", size = 10168, upload-time = "2026-10-06T08:15:11.985Z" },
 ]
 
 [[package]]

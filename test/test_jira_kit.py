@@ -5,6 +5,7 @@ episodes and Jira's native access data cast as graph elements."""
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -336,8 +337,8 @@ def test_records_and_issues_land_on_the_persons_agent(
         "status": "Closed",
         "priority": "Medium",
         "issue_type": "Bug",
-        "created": "2026-10-13T14:05:00.000+0000",
-        "updated": "2026-10-15T15:34:00.000+0000",
+        "created": datetime(2026, 10, 13, 14, 5, tzinfo=UTC),
+        "updated": datetime(2026, 10, 15, 15, 34, tzinfo=UTC),
         "project_id": SUP,
         "security_level_id": None,
         "parent_id": None,
@@ -605,11 +606,11 @@ def test_restricted_records_land_with_their_container_fields(
         for k in ("project_id", "security_level_id", "visibility_type", "visibility_id")
     } == {
         "project_id": SUP,
-        "security_level_id": "",
+        "security_level_id": None,
         "visibility_type": "role",
         "visibility_id": "10002",
     }
-    assert source["written_at"] == record.written_at
+    assert source["written_at"] == datetime.fromisoformat(record.written_at)
     assert "zone_key" not in source
 
 

@@ -94,6 +94,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Requires Python 3.12 or newer; depends on `graflo[all]`, since graflo ships its database
   clients as extras.
-- Requires graflo 1.22.0 or later.
+- Requires `graflo>=1.31.1`.
 - The emulator ships no world: `load_world(path)`, `create_app(world)` and
   `graflo-sources-emulator --world PATH` take a world file; `--world-name` is removed.

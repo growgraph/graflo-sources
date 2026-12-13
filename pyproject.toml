@@ -22,7 +22,7 @@ classifiers = [
 ]
 dependencies = [
   "click>=8.2.0,<9",
-  "graflo[all]>=1.22.0,<2",
+  "graflo[all]>=1.31.1,<2",
   "pydantic>=2.12.5",
   "pyyaml>=6.0"
 ]

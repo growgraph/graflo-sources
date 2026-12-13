@@ -305,7 +305,8 @@ def test_source_records_land_through_the_push_resource_on_the_persons_agent(
     (source,) = entities["SourceRecord"]
     assert source["channel_id"] == record.container["channel_id"]
     # when the message was written, not when it was read
-    assert source["written_at"] == record.written_at != source["retrieved_at"]
+    assert source["written_at"] == datetime.fromisoformat(record.written_at)
+    assert source["written_at"] != source["retrieved_at"]
     assert "zone_key" not in source and "container" not in source
     ((source, target, props),) = entities[("SourceRecord", "Agent", "wasAttributedTo")]
     assert source["source_record_id"] == record.source_record_id
