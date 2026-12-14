@@ -29,7 +29,7 @@ schema:
                 -   {name: slack_id, type: STRING}
                 identity: [agent_id]
                 secondary_identities:
-                -   {name: by_slack_id, fields: [slack_id]}
+                -   {name: by_slack_id, properties: [slack_id]}
             -   name: SlackAccount
                 description: >-
                     A Slack user, with the flags Slack reads access by: deactivated,

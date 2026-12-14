@@ -591,6 +591,7 @@ requires-dist = [
     { name = "rdflib", specifier = ">=7.0.0" },
     { name = "redis", marker = "extra == 'falkordb'", specifier = ">=5.0.0" },
     { name = "requests", specifier = ">=2.31.0" },
+    { name = "ruff", marker = "extra == 'docs'", specifier = ">=0.17,<0.18" },
     { name = "sparqlwrapper", marker = "extra == 'sparql'", specifier = ">=2.0.0" },
     { name = "sqlalchemy", marker = "extra == 'postgres'", specifier = ">=2.0.0" },
     { name = "sqlalchemy", marker = "extra == 'sql'", specifier = ">=2.0.0" },

@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** the Slack and Jira kits list a secondary identity's properties under `properties`,
+  not `fields`; they need a graflo release that reads `properties`.
+
 ### Added
 
 - **Staleness window:** `texts.yaml` may state `staleness` (an ISO 8601 duration, `Kit.staleness`),

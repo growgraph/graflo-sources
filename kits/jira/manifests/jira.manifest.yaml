@@ -32,7 +32,7 @@ schema:
                 -   {name: atlassian_id, type: STRING}
                 identity: [agent_id]
                 secondary_identities:
-                -   {name: atlassian, fields: [atlassian_id]}
+                -   {name: atlassian, properties: [atlassian_id]}
             -   name: JiraAccount
                 description: An Atlassian account; an inactive one reads nothing.
                 properties:
@@ -148,7 +148,7 @@ schema:
                 -   {name: parent_id, type: STRING}
                 identity: [issue_id]
                 secondary_identities:
-                -   {name: issue_key, fields: [key]}
+                -   {name: issue_key, properties: [key]}
             -   name: SourceRecord
                 description: >-
                     A description section or a comment: where its text is in the lake
