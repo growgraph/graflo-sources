@@ -22,6 +22,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Emulator pages:** `GET /slack/archives/{channel}` shows a conversation, threads folded, each
   message linking to its permalink; `GET /jira/projects/{key}/issues` lists the project's issues
   the caller reads. Each answers as its API read does for a caller who may not read it.
+- **Emulator page layout:** every Slack and Jira page shows a sidebar of the reader's conversations or
+  projects and people with initials avatars; Slack messages are grouped by day with replies under
+  their parent, a DM is titled by its members and a mention by the person's name; the Jira project
+  page shows status and assignee, and the issue page marks a restricted comment and lists the
+  issue's fields. Every value comes from the world.
 - **Emulator home pages:** `GET /slack/` lists the conversations the signed-in reader opens and
   `GET /jira/` their projects, each linking to its page; `signin` without a `next` page lands there.
 - **Kit field semantics**: Jira issue, project and application-role keys are grounded as

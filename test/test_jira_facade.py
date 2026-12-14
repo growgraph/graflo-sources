@@ -914,3 +914,26 @@ def test_signin_without_a_page_opens_the_home_page(client: TestClient) -> None:
         assert response.status_code == 303
         assert response.headers["location"] == "/jira/"
     assert ">SUP<" in client.get("/jira/").text
+
+
+def test_the_issue_page_marks_a_restricted_comment(client: TestClient) -> None:
+    page = client.get("/jira/browse/SUP-42", headers=bearer("jira-emu-ada")).text
+    restricted = page[page.index('id="comment-10306"') :]
+    restricted = restricted[: restricted.index("</li>")]
+    assert "Restricted to Administrators" in restricted
+    assert '<li class="cmt restricted" id="comment-10306">' in page
+    assert '<li class="cmt" id="comment-10301">' in page
+    assert "Assignee</dt><dd>" in page and "Raj Iyer" in page
+
+
+def test_the_project_page_shows_assignees_and_the_readers_projects(
+    client: TestClient,
+) -> None:
+    raj = client.get("/jira/projects/SUP/issues", headers=bearer("jira-emu-raj")).text
+    row = raj[raj.index(">SUP-42<") :]
+    assert "Raj Iyer" in row[: row.index("</tr>")]
+    side = raj[raj.index('<nav class="side"') : raj.index("</nav>")]
+    assert 'href="/jira/projects/SUP/issues" aria-current="page"' in side
+    assert 'href="/jira/projects/SEC/issues"' in side
+    jon = client.get("/jira/projects/SUP/issues", headers=bearer("jira-emu-jon")).text
+    assert "/jira/projects/SEC/issues" not in jon

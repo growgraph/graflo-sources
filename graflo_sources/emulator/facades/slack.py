@@ -32,6 +32,7 @@ Under ``/slack``:
 
 The pages read the token in the ``Authorization`` header or the
 ``emu_slack_token`` cookie, which ``GET /signin?token=`` sets.
+Each page lists the reader's conversations in a sidebar (``pages.shell``).
 
 Who reads what is Slack's rule. A conversation's members read it; a full
 member (no guest, bot, app or invited user) also reads every public channel
@@ -65,10 +66,12 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from ..errors import EmulatorError, MalformedBody
 from ..state import Emulator, MessageView, Token
 from ..world import Container, ContainerEvent, Person, SlackAccount
+from . import pages
 from .generic import decode_cursor, encode_cursor
 
 MAX_PAGE = 1000
 TOKEN_COOKIE = "emu_slack_token"
+_MENTION = re.compile(r"<@([A-Z0-9]+)>")
 #: Conversation type -> the scope family of its ``:read`` and ``:history`` scopes.
 CONVERSATION_TYPES = {
     "public_channel": "channels",
@@ -763,12 +766,12 @@ class SlackFacade:
             if authorization is None and TOKEN_COOKIE in request.cookies:
                 authorization = f"Bearer {request.cookies[TOKEN_COOKIE]}"
             try:
-                _, found = self._conversation(
+                token, found = self._conversation(
                     emulator, authorization, channel, "history", "read", None
                 )
             except EmulatorError as error:
                 return _error_page(error)
-            return HTMLResponse(self._render_channel(emulator, found))
+            return HTMLResponse(self._render_channel(emulator, token, found))
 
         @router.get("/archives/{channel}/{message}", response_class=HTMLResponse)
         def message_page(
@@ -780,7 +783,7 @@ class SlackFacade:
             if authorization is None and TOKEN_COOKIE in request.cookies:
                 authorization = f"Bearer {request.cookies[TOKEN_COOKIE]}"
             try:
-                _, found = self._conversation(
+                token, found = self._conversation(
                     emulator, authorization, channel, "history", "read", None
                 )
                 ts = permalink_ts(message)
@@ -793,7 +796,11 @@ class SlackFacade:
             root = threads.root(target)
             return HTMLResponse(
                 self._render_thread(
-                    emulator, found, [root, *threads.replies.get(root.id, [])], target
+                    emulator,
+                    token,
+                    found,
+                    [root, *threads.replies.get(root.id, [])],
+                    target,
                 )
             )
 
@@ -815,29 +822,9 @@ class SlackFacade:
 
         return router
 
-    def _render_thread(
-        self,
-        emulator: Emulator,
-        channel: Container,
-        thread: list[MessageView],
-        target: MessageView,
-    ) -> str:
-        items = "".join(
-            _message_item(emulator, view, target=view.id == target.id)
-            for view in thread
-        )
-        title = _channel_title(channel)
-        body = (
-            f"<h1>{html.escape(title)}</h1>"
-            f'<p class="where">{html.escape(emulator.world.installation.name)}</p>'
-            f"<ol>{items}</ol>"
-        )
-        return _document(title, body)
-
-    def _render_home(self, emulator: Emulator, token: Token) -> str:
+    def _opened(self, emulator: Emulator, token: Token) -> list[Container]:
         """The conversations whose page *token* opens: channels by name, then
-        direct messages, each linking to its conversation page."""
-        now = emulator.now()
+        direct messages."""
         opened = [
             c
             for c in self.conversations(emulator)
@@ -846,57 +833,146 @@ class SlackFacade:
             and self.can_read(emulator, token, c)
         ]
         opened.sort(key=lambda c: (c.kind != "channel", c.name))
-        items = "".join(
-            f'<li><a href="{self.prefix}/archives/{html.escape(c.id)}">'
-            f"{html.escape(_channel_title(c))}</a>"
-            + "".join(
-                f" <time>{note}</time>"
-                for note, shown in (
-                    (
-                        "private",
-                        self.conversation_type(emulator, c) == "private_channel",
-                    ),
-                    ("archived", c.archived_at(now)),
-                )
-                if shown
-            )
-            + "</li>"
-            for c in opened
-        )
-        world = emulator.world
-        who = world.person(token.person).name if token.person else "an app"
-        body = (
-            f"<h1>{html.escape(world.installation.name)}</h1>"
-            f'<p class="where">Signed in as {html.escape(who)}</p>'
-            f"<ol>{items}</ol>"
-        )
-        return _document(world.installation.name, body)
+        return opened
 
-    def _render_channel(self, emulator: Emulator, channel: Container) -> str:
-        """The conversation as it stands now: top-level messages oldest first,
-        each with its thread folded under it and a link to its permalink."""
+    def _page(
+        self,
+        emulator: Emulator,
+        token: Token,
+        title: str,
+        *,
+        current: str | None,
+        header: str,
+        content: str,
+        footer: str = "",
+    ) -> str:
+        """A page in the workspace shell: the reader's conversations in the sidebar."""
+        world = emulator.world
+        now = emulator.now()
+        opened = self._opened(emulator, token)
+
+        def item(c: Container) -> pages.NavItem:
+            return pages.NavItem(
+                href=f"{self.prefix}/archives/{c.id}",
+                label=_title(emulator, c, token.person),
+                current=c.id == current,
+                note="archived" if c.archived_at(now) else "",
+                locked=self.conversation_type(emulator, c) == "private_channel",
+            )
+
+        sidebar = pages.nav(
+            [
+                ("Channels", [item(c) for c in opened if c.kind == "channel"]),
+                ("Direct messages", [item(c) for c in opened if c.kind != "channel"]),
+            ]
+        )
+        return pages.shell(
+            title,
+            look="chat",
+            world=world,
+            reader=token.person,
+            sidebar=sidebar,
+            header=header,
+            content=content,
+            footer=footer,
+        )
+
+    def _render_home(self, emulator: Emulator, token: Token) -> str:
+        """The workspace with no conversation open: the sidebar lists the ones
+        *token* opens."""
+        world = emulator.world
+        count = len(self._opened(emulator, token))
+        header = (
+            f"<h1>{html.escape(world.installation.name)}</h1>"
+            f'<p class="where">{count} conversation{"" if count == 1 else "s"}</p>'
+        )
+        return self._page(
+            emulator,
+            token,
+            world.installation.name,
+            current=None,
+            header=header,
+            content='<p class="none">Choose a conversation.</p>',
+        )
+
+    def _render_channel(
+        self, emulator: Emulator, token: Token, channel: Container
+    ) -> str:
+        """The conversation as it stands now: top-level messages oldest first under
+        day dividers, each thread folded under its parent, each message linking
+        to its permalink."""
         threads = _Threads(emulator, channel.id)
         items: list[str] = []
+        last_day = ""
         for view in sorted(threads.top, key=lambda m: (m.created_at, m.id)):
+            label = pages.day(view.created_at)
+            if label != last_day:
+                items.append(f'<li class="day" role="separator">{label}</li>')
+                last_day = label
+            folded = threads.replies.get(view.id, [])
             replies = "".join(
                 _message_item(emulator, reply, link=self._permalink(channel, reply))
-                for reply in threads.replies.get(view.id, [])
+                for reply in folded
             )
             items.append(
                 _message_item(
                     emulator,
                     view,
                     link=self._permalink(channel, view),
-                    replies=f'<ol class="replies">{replies}</ol>' if replies else "",
+                    replies=(
+                        f'<p class="n">{len(folded)} '
+                        f"repl{'y' if len(folded) == 1 else 'ies'}</p>"
+                        f'<ol class="replies">{replies}</ol>'
+                        if replies
+                        else ""
+                    ),
                 )
             )
-        title = _channel_title(channel)
-        body = (
+        title = _title(emulator, channel, token.person)
+        members = len(channel.members_at(emulator.now()))
+        header = (
             f"<h1>{html.escape(title)}</h1>"
-            f'<p class="where">{html.escape(emulator.world.installation.name)}</p>'
-            f"<ol>{''.join(items)}</ol>"
+            f'<p class="where">{members} member{"" if members == 1 else "s"}</p>'
         )
-        return _document(title, body)
+        return self._page(
+            emulator,
+            token,
+            title,
+            current=channel.id,
+            header=header,
+            content=f'<ol class="msgs">{"".join(items)}</ol>',
+            footer=f'<div class="box" aria-hidden="true">Message {html.escape(title)}</div>',
+        )
+
+    def _render_thread(
+        self,
+        emulator: Emulator,
+        token: Token,
+        channel: Container,
+        thread: list[MessageView],
+        target: MessageView,
+    ) -> str:
+        """One thread: its parent, then its replies, the linked message marked."""
+        items = "".join(
+            _message_item(emulator, view, target=view.id == target.id)
+            for view in thread
+        )
+        title = _title(emulator, channel, token.person)
+        replies = len(thread) - 1
+        header = (
+            f'<p class="crumbs"><a href="{self.prefix}/archives/{html.escape(channel.id)}">'
+            f"{html.escape(title)}</a></p>"
+            f"<h1>Thread</h1>"
+            f'<p class="where">{replies} repl{"y" if replies == 1 else "ies"}</p>'
+        )
+        return self._page(
+            emulator,
+            token,
+            f"Thread in {title}",
+            current=channel.id,
+            header=header,
+            content=f'<ol class="msgs">{items}</ol>',
+        )
 
     def _permalink(self, channel: Container, view: MessageView) -> str:
         """The path of *view*'s permalink page."""
@@ -904,8 +980,27 @@ class SlackFacade:
         return f"{self.prefix}/archives/{channel.id}/p{digits}"
 
 
-def _channel_title(channel: Container) -> str:
-    return f"#{channel.name}" if channel.kind == "channel" else channel.name
+def _title(emulator: Emulator, channel: Container, reader: str | None) -> str:
+    """A conversation's title: ``#name`` for a channel; for a DM, the names of
+    its other members, as the reader sees it."""
+    if channel.kind == "channel":
+        return f"#{channel.name}"
+    world = emulator.world
+    others = [m for m in channel.members_at(emulator.now()) if m != reader]
+    return ", ".join(world.person(m).name for m in others) or channel.name
+
+
+def _mentions(emulator: Emulator, text: str) -> str:
+    """*text*, escaped, with each ``<@user>`` shown as ``@`` and the person's name."""
+    names = {
+        p.handles["slack"]: p.name
+        for p in emulator.world.people
+        if "slack" in p.handles
+    }
+    return "".join(
+        html.escape(f"@{names.get(part, part)}" if i % 2 else part)
+        for i, part in enumerate(_MENTION.split(text))
+    )
 
 
 def _message_item(
@@ -916,24 +1011,27 @@ def _message_item(
     link: str | None = None,
     replies: str = "",
 ) -> str:
-    """One message as a list item: author, time, text; optionally a link to its
-    permalink and its folded replies."""
+    """One message as a list item: avatar, author, time, text; optionally a link
+    to its permalink and its folded replies."""
     author = emulator.world.person(view.author).name
     classes = " ".join(
-        c for c in ("target" if target else "", "system" if view.subtype else "") if c
+        c
+        for c in ("msg", "target" if target else "", "system" if view.subtype else "")
+        if c
     )
-    mark = f' class="{classes}"' if classes else ""
-    edited = " (edited)" if view.updated_at != view.created_at else ""
-    stamp = view.created_at.strftime("%Y-%m-%d %H:%M UTC")
-    when = (
-        f'<a href="{html.escape(link)}"><time>{stamp}</time></a>'
-        if link is not None
-        else f"<time>{stamp}</time>"
+    edited = (
+        ' <span class="edited">(edited)</span>'
+        if view.updated_at != view.created_at
+        else ""
     )
+    when = pages.clock(view.created_at)
+    if link is not None:
+        when = f'<a href="{html.escape(link)}">{when}</a>'
     return (
-        f'<li{mark} id="{slack_ts(view.created_at)}">'
-        f"<b>{html.escape(author)}</b> {when}{edited}"
-        f"<p>{html.escape(view.text)}</p>{replies}</li>"
+        f'<li class="{classes}" id="{slack_ts(view.created_at)}">'
+        f"{pages.avatar(emulator.world, view.author)}<div>"
+        f'<div class="who"><b>{html.escape(author)}</b>{when}{edited}</div>'
+        f"<p>{_mentions(emulator, view.text)}</p>{replies}</div></li>"
     )
 
 
@@ -951,32 +1049,12 @@ async def _arguments(request: Request) -> dict[str, str]:
     return {k: v[0] for k, v in parse_qs(raw.decode()).items()}
 
 
-_STYLE = (
-    "body{font:15px/1.5 system-ui,sans-serif;max-width:44rem;margin:2rem auto;"
-    "padding:0 1rem;color:#1d1c1d}ol{list-style:none;padding:0}"
-    "li{padding:.5rem .75rem;border-left:3px solid #ddd;margin:.5rem 0}"
-    "li.target{border-color:#1264a3;background:#f2f8fc}time{color:#616061;"
-    "font-size:.85em}p{margin:.25rem 0}.where{color:#616061}"
-    "a{color:inherit}ol.replies{margin:.25rem 0 0 1.5rem}"
-    "li.system{color:#616061;font-style:italic}"
-)
-
-
-def _document(title: str, body: str) -> str:
-    return (
-        '<!doctype html><html lang="en"><head><meta charset="utf-8">'
-        '<meta name="viewport" content="width=device-width,initial-scale=1">'
-        f"<title>{html.escape(title)}</title><style>{_STYLE}</style></head>"
-        f"<body>{body}</body></html>"
-    )
-
-
 def _error_page(error: EmulatorError) -> HTMLResponse:
     status = error.status if error.status in (401, 403, 404, 429) else 400
     if error.code in ("channel_not_found", "message_not_found"):
         status = 404
     return HTMLResponse(
-        _document("Not available", f"<p>{html.escape(error.code)}</p>"),
+        pages.plain("Not available", error.code),
         status_code=status,
         headers={k: v for k, v in error.headers.items() if k == "Retry-After"},
     )

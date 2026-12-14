@@ -709,3 +709,27 @@ def test_signin_without_a_page_opens_the_home_page(client: TestClient) -> None:
         assert response.status_code == 303
         assert response.headers["location"] == "/slack/"
     assert f'href="/slack/archives/{SUPPORT}"' in client.get("/slack/").text
+
+
+def test_the_sidebar_lists_the_conversations_the_reader_opens(
+    client: TestClient,
+) -> None:
+    raj = client.get(f"/slack/archives/{INCIDENT}", headers=bearer("xoxp-emu-raj"))
+    side = raj.text[raj.text.index('<nav class="side"') : raj.text.index("</nav>")]
+    assert f'href="/slack/archives/{INCIDENT}" aria-current="page"' in side
+    assert f'href="/slack/archives/{SUPPORT}"' in side and "#releases" in side
+    assert "Kim Sato</span>" in side  # the DM, by the other member's name
+    assert "Ada Holm, Kim Sato</span>" in side  # the group DM
+    assert "ext-pinecrest" not in side and "mpdm-" not in side
+    jon = client.get(f"/slack/archives/{SUPPORT}", headers=bearer("xoxp-emu-jon"))
+    side = jon.text[jon.text.index('<nav class="side"') : jon.text.index("</nav>")]
+    assert "#support" in side and INCIDENT not in side and "incident-sync" not in side
+
+
+def test_a_page_names_people_and_draws_their_initials(client: TestClient) -> None:
+    shown = client.get(f"/slack/archives/{INCIDENT}", headers=bearer("xoxp-emu-raj"))
+    assert "@Jon Berg has joined the channel" in shown.text
+    assert "&lt;@" not in shown.text
+    assert 'data-i="RI"' in shown.text  # the reader, beside their name
+    dm = client.get("/slack/archives/D0RAJKIM01", headers=bearer("xoxp-emu-raj"))
+    assert "<h1>Kim Sato</h1>" in dm.text
