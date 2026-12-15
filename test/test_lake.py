@@ -205,9 +205,9 @@ def test_a_conditional_write_conflict_is_compared_once_more() -> None:
 @pytest.mark.s3
 def test_a_live_s3_lake_is_write_once() -> None:
     """Against a live S3 API: SeaweedFS on :8333 by default, or the LAKE_S3_* variables."""
-    from graflo.connections.sources import S3GeneralizedConnConfig
+    from graflo.connections.sources import S3ConnConfig
 
-    config = S3GeneralizedConnConfig(
+    config = S3ConnConfig(
         bucket=os.environ.get("LAKE_S3_BUCKET", "graflo-sources-test"),
         endpoint_url=os.environ.get("LAKE_S3_ENDPOINT_URL", "http://localhost:8333"),
         region=os.environ.get("LAKE_S3_REGION", "us-east-1"),

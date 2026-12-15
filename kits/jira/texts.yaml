@@ -2,12 +2,17 @@
 version: "1"
 provider: jira
 
+# How far the landed access data (members, groups, grants) may lag Jira
+# when the kit is pulled on its usual schedule; a deployment pulling more often
+# may state less.
+staleness: P1D
+
 # Landed record ids per resource, by immutable id: an issue keeps its id when
 # it moves to another project and its key changes. A comment row carries its
-# issue's id as `issue`.
+# issue's id as `issue`. A project is in itself, with no level or visibility.
 records:
     users: {id: [accountId]}
-    projects: {id: [id]}
+    projects: {id: [id], container: {project_id: id}}
     issues: {id: [id]}
     comments: {id: [issue, id]}
     groups: {id: [groupId]}

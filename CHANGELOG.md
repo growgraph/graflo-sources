@@ -7,8 +7,64 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-15
+
+First release on PyPI.
+
+### Changed
+
+- Depends on `graflo[bulk]` instead of `graflo[all,bulk]`: no database driver is installed.
+  `S3Lake` and `--lake s3://…` need the new `s3` extra (`graflo-sources[s3]`).
+- **Breaking:** `land()` indexes each run in the lake, as a graflo graph-tables store at
+  `runs/<installation>/<kit>` (`graflo_sources.index`), and returns its `run_id`; the CLI's
+  `--index` file is gone: `records` takes `--installation` and `--run RUN` or `--all`.
+- **Breaking:** a lake implements `tables_root(path)`, where its graph-tables stores live.
+- **Breaking:** the Slack and Jira kits list a secondary identity's properties under `properties`,
+  not `fields`.
+- Requires graflo 1.32.1 or newer: its provenance aspect has `Activity`, and one graph-tables run
+  may ingest several resources.
+
 ### Added
 
+- The `s3` extra.
+- `graflo-sources kits` lists the shipped kits, one JSON line each (`name`, `title`, `description`,
+  `version`, `provider`, `units`, `path`); `kit.shipped_kits()` returns them loaded, and
+  `Kit.summary()` gives the listed row.
+- `--kit` takes a shipped kit's name (`--kit slack`) as well as a kit directory; a directory wins
+  over a shipped kit of the same name. `kit.resolve_kit()` does the same in Python.
+- Documentation at <https://growgraph.github.io/graflo-sources>.
+- `land(..., resume=<run id>)` and `graflo-sources land --resume` finish a run that stopped part
+  way, past the connectors it read whole; `land --since last` resumes from the index's marks.
+- `graflo-sources runs` lists a kit's indexed runs for an installation.
+- **Document kit** (`kits/document/`) and `graflo_sources.upload.land_document`: an uploaded
+  Markdown document landed section by section, indexed as one run, its sections cast as
+  `SourceRecord`s through the kit's push resource.
+- The Slack, Jira and example kits' `SourceRecord` declares `section_index`.
+
+- **Staleness window:** `texts.yaml` may state `staleness` (an ISO 8601 duration, `Kit.staleness`),
+  how far the landed access data may lag the provider; the Slack and Jira kits state one day.
+- **Document edition date** (`graflo_sources.documents.read_document`): a Markdown document's sections
+  without its front-matter, and its front-matter `date` or `edition` as every section's `written_at`
+  (ISO 8601 UTC); `None` when it declares none, `DocumentError` when malformed.
+- **When a record was written:** the Slack, Jira and example kits' `SourceRecord` declares
+  `written_at` and lands it from each record's `written_at`, beside `retrieved_at`.
+- **Job titles:** a world person's optional `title` is served as the Slack profile's `title`; the
+  Slack kit lands it on `Agent` (with the display name as `label`) and on `SlackAccount` (with
+  `real_name`).
+- **Emulator pages:** `GET /slack/archives/{channel}` shows a conversation, threads folded, each
+  message linking to its permalink; `GET /jira/projects/{key}/issues` lists the project's issues
+  the caller reads. Each answers as its API read does for a caller who may not read it.
+- **Emulator page layout:** every Slack and Jira page shows a sidebar of the reader's conversations or
+  projects and people with initials avatars; Slack messages are grouped by day with replies under
+  their parent, a DM is titled by its members and a mention by the person's name; the Jira project
+  page shows status and assignee, and the issue page marks a restricted comment and lists the
+  issue's fields. Every value comes from the world.
+- **Emulator home pages:** `GET /slack/` lists the conversations the signed-in reader opens and
+  `GET /jira/` their projects, each linking to its page; `signin` without a `next` page lands there.
+- **Kit field semantics**: Jira issue, project and application-role keys are grounded as
+  `skos:notation`, and the names of issues (`summary`), projects, groups, roles, security
+  levels, Slack channels and user groups as `schema:name`; a Slack user group's handle is a
+  notation.
 - **Kits** in pack format 1.0 under `kits/<provider>/`, each with a `texts.yaml`; `kits/example/`
   reads the emulator's generic façade.
 - **Lander** (`graflo_sources.lander.land`): reads a kit's API connectors through GraFlo's
@@ -20,10 +76,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Record containers** (`graflo_sources.records.record_containers`): the native container of each
   landed record of a content resource (`Kit.content_resources`), keyed by `(resource, record id)`;
   `None` where it does not resolve.
+- **Native record containers**: a `records:` entry in `texts.yaml` may declare a `container`, read
+  on the record alone; `record_containers` covers those resources too (`Kit.contained_resources`).
+  The Slack kit's conversations and memberships, and the Jira kit's projects, declare theirs.
 - **Episodes** (`graflo_sources.episodes.build_episodes`): text read from the lake and checked
   against its hash, with the thread's earlier units of the same container as context.
 - **CLI** `graflo-sources check | land | records | episodes`.
-- **Emulator** (`emulator` extra, `graflo-sources-emulator`): one fixture world behind a generic
+- **Emulator** (`emulator` extra, `graflo-sources-emulator`): one world file behind a generic
   façade, a controlled clock, per-token permissions, scopes and expiry, tiered `429`s with rate
   headers, fault knobs, a recording write side, OAuth authorize/token/refresh/revoke, RS256 app JWTs,
   signed webhooks on clock advance; pytest fixtures and a container image.
@@ -34,7 +93,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Slack façade** (`/slack`): `conversations.list|info|history|replies|members`, `users.list`,
   `users.conversations`, `usergroups.list|users.list`, `chat.postMessage`, Slack scopes and
   `ok: false` errors, and a message page at each permalink; reads follow Slack's rule for members,
-  guests, owners, admins, bots and deactivated accounts; the `support` world (`--world-name support`).
+  guests, owners, admins, bots and deactivated accounts.
 - `texts.yaml`: `people` (an author's person key, `author_key`), `written_at_format: epoch`,
   `skip_when_same`, and `{path|digits}` in permalinks.
 - The lander reads child connectors (`parent`) and never moves a watermark back.
@@ -45,7 +104,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   comments; descriptions and comments as SourceRecords keyed by issue id, secured and restricted ones
   included, under their project, security level and visibility; Jira's access data (accounts,
   groups, products, project roles and actors, permission grants, security levels and members) as
-  graph elements; the `support` world gains a Jira site. Issues carry summary, status, priority,
+  graph elements. Issues carry summary, status, priority,
   type, times, project, level and parent; outward links are edges named by link type; a printed
   watermark resumes as given.
 - Jira façade: `issue/{key}` (old keys resolve), `changelog`, `applicationrole`, `group/bulk`,
@@ -63,11 +122,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `build_source_records()` emits each unit once, as read last.
 - `S3Lake`: a `403` read is unknown, not absent; `409` is compared again; `LakeAccessError`.
 - Jira kit: an account or author without a visible email writes no `Agent` and no edge to one,
-  and is not reported as a keyless document (needs graflo 1.22.0).
+  and is not reported as a keyless document.
 - `texts.yaml`: a unit declares its `subject` (vertex type, key paths, label); records carry it,
   and episodes carry it as a `known` entity with role `subject`. The Slack and Jira kits write
   `SourceRecord -postedIn-> Channel` and `SourceRecord -about-> Issue`.
 
 ### Changed
 
-- Requires graflo 1.22.0 or later.
+- Requires Python 3.12 or newer.
+- The emulator ships no world: `load_world(path)`, `create_app(world)` and
+  `graflo-sources-emulator --world PATH` take a world file; `--world-name` is removed.

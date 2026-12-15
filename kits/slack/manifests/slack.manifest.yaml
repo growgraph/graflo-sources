@@ -25,10 +25,11 @@ schema:
                 -   {name: label, type: STRING}
                 -   {name: agent_kind, type: STRING}
                 -   {name: email, type: STRING}
+                -   {name: title, type: STRING}
                 -   {name: slack_id, type: STRING}
                 identity: [agent_id]
                 secondary_identities:
-                -   {name: by_slack_id, fields: [slack_id]}
+                -   {name: by_slack_id, properties: [slack_id]}
             -   name: SlackAccount
                 description: >-
                     A Slack user, with the flags Slack reads access by: deactivated,
@@ -37,6 +38,8 @@ schema:
                 -   {name: slack_id, type: STRING}
                 -   {name: team_id, type: STRING}
                 -   {name: email, type: STRING}
+                -   {name: real_name, type: STRING}
+                -   {name: title, type: STRING}
                 -   {name: deleted, type: BOOL}
                 -   {name: is_admin, type: BOOL}
                 -   {name: is_owner, type: BOOL}
@@ -55,7 +58,10 @@ schema:
                     (`is_im`) or a group DM (`is_mpim`).
                 properties:
                 -   {name: channel_id, type: STRING}
-                -   {name: name, type: STRING}
+                -   name: name
+                    type: STRING
+                    semantics:
+                        iri: https://schema.org/name
                 -   {name: is_private, type: BOOL}
                 -   {name: is_im, type: BOOL}
                 -   {name: is_mpim, type: BOOL}
@@ -67,8 +73,14 @@ schema:
                 description: A user group; a mention handle that grants no access.
                 properties:
                 -   {name: usergroup_id, type: STRING}
-                -   {name: handle, type: STRING}
-                -   {name: name, type: STRING}
+                -   name: handle
+                    type: STRING
+                    semantics:
+                        iri: http://www.w3.org/2004/02/skos/core#notation
+                -   name: name
+                    type: STRING
+                    semantics:
+                        iri: https://schema.org/name
                 -   {name: members_seen_at, type: STRING}
                 identity: [usergroup_id]
             -   name: SourceRecord
@@ -83,10 +95,12 @@ schema:
                 -   {name: source_uri, type: STRING}
                 -   {name: media_type, type: STRING}
                 -   {name: content_hash, type: STRING}
+                -   {name: written_at, type: DATETIME}
                 -   {name: retrieved_at, type: DATETIME}
                 -   {name: lake_key, type: STRING}
                 -   {name: lake_pointer, type: STRING}
                 -   {name: thread_id, type: STRING}
+                -   {name: section_index, type: INT}
                 -   {name: channel_id, type: STRING}
                 identity: [source_record_id]
         edge_config:
@@ -120,6 +134,8 @@ ingestion_model:
                 slack_id: id
                 team_id: team_id
                 email: profile.email
+                real_name: real_name
+                title: profile.title
                 deleted: deleted
                 is_admin: is_admin
                 is_owner: is_owner
@@ -135,7 +151,8 @@ ingestion_model:
                 key: profile
                 apply:
                 -   vertex: Agent
-                    from: {agent_id: email, email: email}
+                    from: {agent_id: email, email: email, label: real_name, title: title}
+                    identity_optional: true
         -   edge: {from: SlackAccount, to: Agent, relation: accountOf}
 
     -   name: channels
@@ -200,10 +217,12 @@ ingestion_model:
                 source_uri: source_uri
                 media_type: media_type
                 content_hash: content_hash
+                written_at: written_at
                 retrieved_at: retrieved_at
                 lake_key: lake_key
                 lake_pointer: lake_pointer
                 thread_id: thread_id
+                section_index: section_index
                 channel_id: container.channel_id
         -   vertex: Agent
             from: {agent_id: author_key, slack_id: author_id}

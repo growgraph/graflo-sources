@@ -1,9 +1,12 @@
-"""Import boundaries: the emulator stands alone; the library never imports SchemaCast or the server."""
+"""Import boundaries: the emulator stands alone; the library imports only what it declares."""
 
 from __future__ import annotations
 
+import ast
+import re
 import subprocess
 import sys
+from importlib.metadata import packages_distributions, requires
 from pathlib import Path
 
 import graflo_sources
@@ -19,19 +22,44 @@ def _loaded_after(statement: str) -> set[str]:
     return {name.split(".")[0] for name in out.stdout.split()}
 
 
-def test_the_emulator_imports_neither_graflo_nor_the_server() -> None:
+def test_the_emulator_imports_no_graflo() -> None:
     loaded = _loaded_after(
         "import graflo_sources.emulator.app, graflo_sources.emulator.pytest_plugin"
     )
     assert "graflo" not in loaded
-    assert "graflo_server" not in loaded
 
 
-def test_no_module_imports_schemacast_or_the_server() -> None:
+def _declared_distributions() -> set[str]:
+    """Runtime and extra dependencies, normalized."""
+    names = (
+        re.split(r"[\s<>=!~;\[]", req, maxsplit=1)[0]
+        for req in requires("graflo-sources") or []
+    )
+    return {re.sub(r"[-_.]+", "-", name).lower() for name in names}
+
+
+def _top_level_imports(path: Path) -> set[str]:
+    names: set[str] = set()
+    for node in ast.walk(ast.parse(path.read_text())):
+        if isinstance(node, ast.Import):
+            names.update(alias.name.split(".")[0] for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+            names.add(node.module.split(".")[0])
+    return names
+
+
+def test_every_module_imports_only_the_stdlib_or_a_declared_dependency() -> None:
+    declared = _declared_distributions()
+    providers = packages_distributions()
+    # The pytest plugin is loaded by pytest, so pytest is always there.
+    allowed = {"graflo_sources", "__future__", "pytest", *sys.stdlib_module_names}
     for path in PACKAGE.rglob("*.py"):
-        text = path.read_text()
-        for name in ("schemacast", "graflo_server"):
-            assert f"import {name}" not in text and f"from {name}" not in text, path
+        for name in _top_level_imports(path) - allowed:
+            # An editable install may not report its import name; it is then the distribution name.
+            dists = {
+                re.sub(r"[-_.]+", "-", d).lower() for d in providers.get(name, [name])
+            }
+            assert dists & declared, f"{path}: imports undeclared {name}"
 
 
 def test_access_stays_native_no_zone_concept_in_the_package_or_kits() -> None:

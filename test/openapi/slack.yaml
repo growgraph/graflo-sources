@@ -1,7 +1,8 @@
 # The Slack façade's wire contract: an OpenAPI 3.1 excerpt, written by hand
 # from the Slack Web API method documentation (each operation links its page;
 # read 2026-10). Only the methods, arguments and fields the façade serves.
-# The archives and signin pages are the emulator's, not Web API methods.
+# The home, archives (conversation and message) and signin pages are the emulator's,
+# not Web API methods.
 openapi: 3.1.0
 info:
     title: Slack façade
@@ -87,7 +88,19 @@ paths:
                     content:
                         application/json:
                             schema: {$ref: '#/components/schemas/Posted'}
+    /slack/archives/{channel}:
+        get:
+            responses:
+                '200':
+                    content:
+                        text/html: {}
     /slack/archives/{channel}/{message}:
+        get:
+            responses:
+                '200':
+                    content:
+                        text/html: {}
+    /slack/:
         get:
             responses:
                 '200':
@@ -208,6 +221,7 @@ components:
                 real_name: {type: string}
                 display_name: {type: string}
                 email: {type: string}
+                title: {type: string}
         User:
             type: object
             required: [id, team_id, name, real_name, deleted, is_admin, is_owner, is_primary_owner, is_bot, is_app_user, is_restricted, is_ultra_restricted, is_workflow_bot, is_invited_user, is_stranger, profile]

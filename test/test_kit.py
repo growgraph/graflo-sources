@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import shutil
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
@@ -10,7 +11,7 @@ from graflo.architecture.evolution.aspects.provenance.vocabulary import (
     source_record_vertex,
 )
 
-from graflo_sources.kit import KitError, check_kit, kits_root, load_kit
+from graflo_sources.kit import KitError, check_kit, kits_root, load_kit, resolve_kit
 
 from .conftest import KITS
 
@@ -50,6 +51,11 @@ def test_the_source_record_carries_the_provenance_aspect_fields(name: str) -> No
     }
     kit_edge = edges[(edge.source, edge.target, edge.relation)]
     assert {f.name for f in kit_edge.properties} >= {"role"}
+
+
+@pytest.mark.parametrize("name", ["slack", "jira"])
+def test_the_access_kits_state_a_staleness_window(name: str) -> None:
+    assert load_kit(KITS / name).staleness == timedelta(days=1)
 
 
 def test_a_missing_descriptor_is_a_kit_error(tmp_path: Path) -> None:
@@ -166,3 +172,34 @@ def test_a_join_on_a_resource_without_api_connector_is_reported(tmp_path: Path) 
     assert check_kit(load_kit(root)) == [
         "text unit 'comment': join resource 'tickets' has no API connector"
     ]
+
+
+def test_a_shipped_kit_name_resolves_to_its_packaged_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    assert resolve_kit("slack") == kits_root() / "slack"
+
+
+def test_a_directory_wins_over_a_shipped_kit_of_the_same_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "slack").mkdir()
+    assert resolve_kit("slack") == Path("slack")
+
+
+def test_an_unknown_kit_name_is_refused_with_the_shipped_names(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(KitError, match="document, example, jira, slack"):
+        resolve_kit("teams")
+
+
+def test_only_a_bare_name_is_looked_up_among_the_shipped_kits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(KitError):
+        resolve_kit("nowhere/slack")

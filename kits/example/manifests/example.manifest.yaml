@@ -26,7 +26,10 @@ schema:
                 description: A channel; its visibility and members decide who may read it.
                 properties:
                 -   {name: container_id, type: STRING}
-                -   {name: name, type: STRING}
+                -   name: name
+                    type: STRING
+                    semantics:
+                        iri: https://schema.org/name
                 -   {name: kind, type: STRING}
                 -   {name: visibility, type: STRING}
                 identity: [container_id]
@@ -42,10 +45,12 @@ schema:
                 -   {name: source_uri, type: STRING}
                 -   {name: media_type, type: STRING}
                 -   {name: content_hash, type: STRING}
+                -   {name: written_at, type: DATETIME}
                 -   {name: retrieved_at, type: DATETIME}
                 -   {name: lake_key, type: STRING}
                 -   {name: lake_pointer, type: STRING}
                 -   {name: thread_id, type: STRING}
+                -   {name: section_index, type: INT}
                 -   {name: container_id, type: STRING}
                 identity: [source_record_id]
         edge_config:
@@ -85,10 +90,12 @@ ingestion_model:
                 source_uri: source_uri
                 media_type: media_type
                 content_hash: content_hash
+                written_at: written_at
                 retrieved_at: retrieved_at
                 lake_key: lake_key
                 lake_pointer: lake_pointer
                 thread_id: thread_id
+                section_index: section_index
                 container_id: container.container_id
         -   vertex: Agent
             from: {agent_id: author_id}

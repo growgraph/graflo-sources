@@ -23,7 +23,7 @@ from .facades.jira import JiraFacade
 from .facades.slack import SlackFacade
 from .signing import SIGNATURE_HEADER, TIMESTAMP_HEADER
 from .state import Deliverer, Emulator, Faults, iso
-from .world import World, load_world
+from .world import World
 
 MALFORMED_BODY = b'{"items": [{"id": '
 
@@ -112,12 +112,16 @@ def create_app(
     """Build the emulator app.
 
     Args:
-        world: The fixture world; the packaged one by default.
+        world: The world to serve; required unless *emulator* is given.
         facades: Façades to serve; :func:`default_facades` by default.
         deliver: Webhook sender; HTTP POST by default.
         emulator: An existing state to serve instead of a new one.
     """
-    emu = emulator or Emulator(world or load_world(), deliver=deliver)
+    if emulator is None:
+        if world is None:
+            raise TypeError("create_app needs a world or an emulator")
+        emulator = Emulator(world, deliver=deliver)
+    emu = emulator
     served = facades if facades is not None else default_facades()
     app = FastAPI(title="graflo-sources emulator", version="1")
     app.state.emulator = emu

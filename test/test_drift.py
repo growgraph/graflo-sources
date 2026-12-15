@@ -22,6 +22,8 @@ from graflo_sources.emulator.facades.jira import JiraFacade
 from graflo_sources.emulator.facades.slack import SlackFacade
 from graflo_sources.emulator.world import load_world
 
+WORLDS = Path(__file__).resolve().parent / "worlds"
+
 OPENAPI = Path(__file__).resolve().parent / "openapi"
 TYPES: dict[str, type | tuple[type, ...]] = {
     "string": str,
@@ -81,7 +83,9 @@ def conforms(
 
 def served_routes(facade: Facade) -> set[tuple[str, str]]:
     """(method, path) of every route the façade serves, from the app's own description."""
-    paths = create_app(load_world(), facades=[facade]).openapi()["paths"]
+    paths = create_app(load_world(WORLDS / "base.yaml"), facades=[facade]).openapi()[
+        "paths"
+    ]
     return {
         (method, path)
         for path, operations in paths.items()
@@ -111,7 +115,7 @@ def test_a_facade_serves_exactly_the_routes_of_its_excerpt(
 def test_generic_responses_conform_to_the_excerpt() -> None:
     spec = yaml.safe_load((OPENAPI / "generic.yaml").read_text())
     headers = {"Authorization": "Bearer emu-ada"}
-    with TestClient(create_app(load_world())) as client:
+    with TestClient(create_app(load_world(WORLDS / "base.yaml"))) as client:
         for path, ops in spec["paths"].items():
             if "get" in ops:
                 body = client.get(path, headers=headers).json()
@@ -155,42 +159,42 @@ def _schema(
 def test_slack_responses_conform_to_the_excerpt() -> None:
     spec = yaml.safe_load((OPENAPI / "slack.yaml").read_text())
     api = "/slack/api"
-    ann = {"Authorization": "Bearer xoxp-emu-ann"}
-    lena = {"Authorization": "Bearer xoxp-emu-lena"}
-    ravi = {"Authorization": "Bearer xoxp-emu-ravi"}
-    with TestClient(create_app(load_world(name="support"))) as client:
+    ada = {"Authorization": "Bearer xoxp-emu-ada"}
+    leah = {"Authorization": "Bearer xoxp-emu-leah"}
+    raj = {"Authorization": "Bearer xoxp-emu-raj"}
+    with TestClient(create_app(load_world(WORLDS / "access.yaml"))) as client:
         every = {"types": "public_channel,private_channel,mpim,im"}
         channels = client.get(
-            f"{api}/conversations.list", params=every, headers=ann
+            f"{api}/conversations.list", params=every, headers=ada
         ).json()
-        groups = client.get(f"{api}/usergroups.list", headers=ann).json()
+        groups = client.get(f"{api}/usergroups.list", headers=ada).json()
         checks: list[tuple[str, dict[str, Any], dict[str, str]]] = [
-            ("conversations.list", every, ann),
-            ("users.conversations", every, ann),
-            ("users.conversations", every, ravi),
-            ("users.list", {}, ann),
-            ("users.list", {}, lena),
-            ("usergroups.list", {"include_users": True, "include_count": True}, ann),
-            ("usergroups.list", {}, ann),
+            ("conversations.list", every, ada),
+            ("users.conversations", every, ada),
+            ("users.conversations", every, raj),
+            ("users.list", {}, ada),
+            ("users.list", {}, leah),
+            ("usergroups.list", {"include_users": True, "include_count": True}, ada),
+            ("usergroups.list", {}, ada),
         ]
         checks += [
-            ("usergroups.users.list", {"usergroup": g["id"]}, ann)
+            ("usergroups.users.list", {"usergroup": g["id"]}, ada)
             for g in groups["usergroups"]
         ]
         for channel in channels["channels"]:
             history = client.get(
                 f"{api}/conversations.history",
                 params={"channel": channel["id"]},
-                headers=ann,
+                headers=ada,
             ).json()
-            checks.append(("conversations.history", {"channel": channel["id"]}, ann))
-            checks.append(("conversations.info", {"channel": channel["id"]}, ann))
-            checks.append(("conversations.members", {"channel": channel["id"]}, ann))
+            checks.append(("conversations.history", {"channel": channel["id"]}, ada))
+            checks.append(("conversations.info", {"channel": channel["id"]}, ada))
+            checks.append(("conversations.members", {"channel": channel["id"]}, ada))
             checks.extend(
                 (
                     "conversations.replies",
                     {"channel": channel["id"], "ts": m["ts"]},
-                    ann,
+                    ada,
                 )
                 for m in history["messages"]
                 if "thread_ts" in m
@@ -202,14 +206,14 @@ def test_slack_responses_conform_to_the_excerpt() -> None:
         posted = client.post(
             f"{api}/chat.postMessage",
             json={"channel": "C0SUPPORT1", "text": "Checked."},
-            headers=ann,
+            headers=ada,
         ).json()
         schema = _schema(spec, f"{api}/chat.postMessage", "post", "200")
         assert conforms(spec, schema, posted) == []
         error = client.get(f"{api}/users.list").json()
         assert conforms(spec, {"$ref": "#/components/schemas/Error"}, error) == []
         page = client.get(
-            f"/slack/archives/C0SUPPORT1/p{posted['ts'].replace('.', '')}", headers=ann
+            f"/slack/archives/C0SUPPORT1/p{posted['ts'].replace('.', '')}", headers=ada
         )
         assert page.headers["content-type"].startswith("text/html")
 
@@ -217,89 +221,89 @@ def test_slack_responses_conform_to_the_excerpt() -> None:
 def test_jira_responses_conform_to_the_excerpt() -> None:
     spec = yaml.safe_load((OPENAPI / "jira.yaml").read_text())
     api = "/jira/rest/api/3"
-    ann = {"Authorization": "Bearer jira-emu-ann"}
-    jonas = {"Authorization": "Bearer jira-emu-jonas"}
+    ada = {"Authorization": "Bearer jira-emu-ada"}
+    jon = {"Authorization": "Bearer jira-emu-jon"}
     every = "summary,status,issuetype,priority,project,reporter,assignee,created,updated,issuelinks,description,security,parent"
     search = {
         "jql": "updated >= '1970-01-01'",
         "fields": every,
         "expand": "renderedFields",
     }
-    with TestClient(create_app(load_world(name="support"))) as client:
+    with TestClient(create_app(load_world(WORLDS / "access.yaml"))) as client:
         client.post("/_emu/clock", json={"set": "2026-10-16T11:00:00Z"})
         checks: list[tuple[str, str, dict[str, Any], dict[str, str]]] = [
-            ("/search/jql", "/search/jql", search, ann),
-            ("/search/jql", "/search/jql", {**search, "maxResults": 1}, jonas),
-            ("/search/jql", "/search/jql", {"jql": "project = SUP"}, ann),
-            ("/users/search", "/users/search", {}, ann),
-            ("/project/search", "/project/search", {"maxResults": 1}, ann),
-            ("/project/search", "/project/search", {"expand": "lead"}, ann),
-            ("/issue/{issueIdOrKey}", "/issue/SUP-49", {}, ann),
+            ("/search/jql", "/search/jql", search, ada),
+            ("/search/jql", "/search/jql", {**search, "maxResults": 1}, jon),
+            ("/search/jql", "/search/jql", {"jql": "project = SUP"}, ada),
+            ("/users/search", "/users/search", {}, ada),
+            ("/project/search", "/project/search", {"maxResults": 1}, ada),
+            ("/project/search", "/project/search", {"expand": "lead"}, ada),
+            ("/issue/{issueIdOrKey}", "/issue/SUP-49", {}, ada),
             (
                 "/issue/{issueIdOrKey}",
                 "/issue/SUP-50",
                 {"expand": "renderedFields"},
-                ann,
+                ada,
             ),
-            ("/issue/{issueIdOrKey}/changelog", "/issue/SEC-8/changelog", {}, ann),
-            ("/issue/{issueIdOrKey}/changelog", "/issue/SUP-42/changelog", {}, ann),
-            ("/applicationrole", "/applicationrole", {}, ann),
-            ("/group/bulk", "/group/bulk", {}, ann),
+            ("/issue/{issueIdOrKey}/changelog", "/issue/SEC-8/changelog", {}, ada),
+            ("/issue/{issueIdOrKey}/changelog", "/issue/SUP-42/changelog", {}, ada),
+            ("/applicationrole", "/applicationrole", {}, ada),
+            ("/group/bulk", "/group/bulk", {}, ada),
             (
                 "/group/member",
                 "/group/member",
                 {"groupname": "support-agents", "includeInactiveUsers": True},
-                ann,
+                ada,
             ),
-            ("/role", "/role", {}, ann),
-            ("/project/{projectIdOrKey}/role", "/project/SUP/role", {}, ann),
-            ("/project/{projectIdOrKey}/role/{id}", "/project/SUP/role/10100", {}, ann),
-            ("/permissionscheme", "/permissionscheme", {"expand": "permissions"}, ann),
+            ("/role", "/role", {}, ada),
+            ("/project/{projectIdOrKey}/role", "/project/SUP/role", {}, ada),
+            ("/project/{projectIdOrKey}/role/{id}", "/project/SUP/role/10100", {}, ada),
+            ("/permissionscheme", "/permissionscheme", {"expand": "permissions"}, ada),
             (
                 "/project/{projectKeyOrId}/issuesecuritylevelscheme",
                 "/project/SUP/issuesecuritylevelscheme",
                 {},
-                ann,
+                ada,
             ),
-            ("/issuesecurityschemes", "/issuesecurityschemes", {}, ann),
-            ("/issuesecurityschemes/project", "/issuesecurityschemes/project", {}, ann),
-            ("/issuesecurityschemes/{id}", "/issuesecurityschemes/10300", {}, ann),
+            ("/issuesecurityschemes", "/issuesecurityschemes", {}, ada),
+            ("/issuesecurityschemes/project", "/issuesecurityschemes/project", {}, ada),
+            ("/issuesecurityschemes/{id}", "/issuesecurityschemes/10300", {}, ada),
             (
                 "/issuesecurityschemes/{issueSecuritySchemeId}/members",
                 "/issuesecurityschemes/10300/members",
                 {},
-                ann,
+                ada,
             ),
-            ("/securitylevel/{id}", "/securitylevel/10200", {}, jonas),
+            ("/securitylevel/{id}", "/securitylevel/10200", {}, jon),
             (
                 "/mypermissions",
                 "/mypermissions",
                 {"permissions": "BROWSE_PROJECTS,ADMINISTER", "projectKey": "SUP"},
-                ann,
+                ada,
             ),
             (
                 "/project/{projectIdOrKey}/roledetails",
                 "/project/SEC/roledetails",
                 {},
-                ann,
+                ada,
             ),
             (
                 "/project/{projectIdOrKey}/role/{id}",
                 "/project/10002/role/10101",
                 {},
-                ann,
+                ada,
             ),
             (
                 "/project/{projectKeyOrId}/permissionscheme",
                 "/project/SEC/permissionscheme",
                 {"expand": "permissions"},
-                ann,
+                ada,
             ),
             (
                 "/project/{projectKeyOrId}/permissionscheme",
                 "/project/SUP/permissionscheme",
                 {},
-                ann,
+                ada,
             ),
         ]
         checks += [
@@ -307,7 +311,7 @@ def test_jira_responses_conform_to_the_excerpt() -> None:
                 "/issue/{issueIdOrKey}/comment",
                 f"/issue/{key}/comment",
                 {"expand": "renderedBody"},
-                ann,
+                ada,
             )
             for key in ("SUP-42", "SUP-47", "SUP-48", "SEC-7", "SEC-8")
         ]
@@ -329,14 +333,14 @@ def test_jira_responses_conform_to_the_excerpt() -> None:
                     }
                 ],
             },
-            headers=ann,
+            headers=ada,
         )
         schema = _schema(spec, f"{api}/permissions/check", "post", "200")
         assert conforms(spec, schema, checked.json()) == []
         permissions = client.get(
             f"{api}/mypermissions",
             params={"permissions": "BROWSE_PROJECTS"},
-            headers=ann,
+            headers=ada,
         ).json()["permissions"]
         user_permission = {"$ref": "#/components/schemas/UserPermission"}
         assert all(
@@ -345,14 +349,14 @@ def test_jira_responses_conform_to_the_excerpt() -> None:
         errors = [
             (
                 "ErrorCollection",
-                client.get(f"{api}/issue/SEC-7/comment", headers=jonas),
+                client.get(f"{api}/issue/SEC-7/comment", headers=jon),
             ),
-            ("ErrorCollection", client.get(f"{api}/role", headers=jonas)),
-            ("ErrorCollection", client.get(f"{api}/search/jql", headers=ann)),
+            ("ErrorCollection", client.get(f"{api}/role", headers=jon)),
+            ("ErrorCollection", client.get(f"{api}/search/jql", headers=ada)),
             ("GatewayError", client.get(f"{api}/users/search")),
         ]
         for name, response in errors:
             ref = {"$ref": f"#/components/schemas/{name}"}
             assert conforms(spec, ref, response.json()) == [], name
-        page = client.get("/jira/browse/SUP-42", headers=ann)
+        page = client.get("/jira/browse/SUP-42", headers=ada)
         assert page.headers["content-type"].startswith("text/html")

@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96">
+  <circle cx="48" cy="48" r="45" fill="#ffffff"/>
+  <g transform="translate(48 48) scale(1.000) translate(-48 -48)">
+  <!-- graflo-sources: three sources converge on one landing node (#224777). -->
+  <g stroke="#BE5103" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" fill="#ffffff">
+    <line x1="26" y1="28" x2="66" y2="48"/><line x1="20" y1="48" x2="66" y2="48"/><line x1="26" y1="68" x2="66" y2="48"/>
+    <circle cx="26" cy="28" r="6"/><circle cx="20" cy="48" r="6"/><circle cx="26" cy="68" r="6"/>
+  </g>
+  <circle cx="66" cy="48" r="13" stroke="#224777" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" fill="#ffffff"/>
+  </g>
+</svg>

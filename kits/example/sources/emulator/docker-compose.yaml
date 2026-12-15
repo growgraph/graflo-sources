@@ -1,6 +1,7 @@
-# The provider emulator over its packaged fixture world.
+# The provider emulator over a world file, e.g. the repository's test world:
 #
-#   docker compose -f sources/emulator/docker-compose.yaml up -d --build
+#   EMULATOR_WORLD=$PWD/../../test/worlds/base.yaml \
+#       docker compose -f sources/emulator/docker-compose.yaml up -d --build
 #   curl -H "Authorization: Bearer emu-ada" http://localhost:8790/generic/v1/people
 services:
     emulator:
@@ -8,6 +9,8 @@ services:
             context: ../../../..
             dockerfile: Dockerfile
         image: graflo-sources-emulator:dev
+        volumes:
+        -   "${EMULATOR_WORLD:?set EMULATOR_WORLD to a world file}:/world.yaml:ro"
         ports:
         -   "${EMULATOR_PORT:-8790}:8790"
         healthcheck:

@@ -2,8 +2,8 @@
 # description of the Jira Cloud platform REST API v3 (swagger-v3.v3.json, read
 # 2026-10). Only the operations and the fields the façade serves; types as the
 # vendor declares them. GatewayError is the API gateway's 401 body, which the
-# vendor description does not declare. The browse and signin pages are the
-# emulator's.
+# vendor description does not declare. The home, project, browse and signin pages
+# are the emulator's.
 openapi: 3.1.0
 info:
     title: Jira façade
@@ -193,7 +193,19 @@ paths:
                     content:
                         application/json:
                             schema: {$ref: '#/components/schemas/BulkPermissionGrants'}
+    /jira/projects/{projectIdOrKey}/issues:
+        get:
+            responses:
+                '200':
+                    content:
+                        text/html: {}
     /jira/browse/{issueIdOrKey}:
+        get:
+            responses:
+                '200':
+                    content:
+                        text/html: {}
+    /jira/:
         get:
             responses:
                 '200':

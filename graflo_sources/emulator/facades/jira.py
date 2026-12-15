@@ -32,9 +32,18 @@ Under ``/jira`` (the site root; the API is under ``/rest/api/3``):
 * ``GET /rest/api/3/mypermissions`` and ``POST /rest/api/3/permissions/check``
   -- the caller's (or, for an admin, anyone's) permissions, by the same rule
   every read follows.
-* ``GET /browse/{issueIdOrKey}`` -- the issue page, as HTML, for the token in
-  the ``Authorization`` header or the ``emu_jira_token`` cookie, which
-  ``GET /signin?token=`` sets.
+* ``GET /projects/{projectIdOrKey}/issues`` -- the project page: the issues of
+  the project the caller may read, by key, each linking to its issue page; a
+  project the caller may not browse answers as an absent one does.
+* ``GET /browse/{issueIdOrKey}`` -- the issue page, as HTML.
+* ``GET /`` -- the home page: the projects whose page the caller opens, each
+  with the number of its issues the caller reads.
+* ``GET /signin?token=`` -- sets the cookie, then opens ``next`` (a project or
+  issue page) or the home page.
+
+The pages read the token in the ``Authorization`` header or the
+``emu_jira_token`` cookie, which ``GET /signin?token=`` sets.
+Each page lists the reader's projects in a sidebar (``pages.shell``).
 
 Every read is filtered by the caller as :mod:`.jira_access` states: browse the
 project, be in the issue's security level, hold a restricted comment's group
@@ -64,6 +73,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from ..errors import EmulatorError
 from ..state import Emulator, Token
 from ..world import Holder, Issue, LinkType, Person, Project, SecurityScheme, World
+from . import pages
 from .base import guarded
 from .generic import decode_cursor, encode_cursor
 from .jira_access import (
@@ -2011,6 +2021,34 @@ class JiraFacade:
                 )
             return self.check_permissions(emulator, person, body)
 
+        @router.get("/", response_class=HTMLResponse)
+        def home_page(
+            request: Request,
+            authorization: str | None = Header(default=None),
+        ) -> HTMLResponse:
+            if authorization is None and TOKEN_COOKIE in request.cookies:
+                authorization = f"Bearer {request.cookies[TOKEN_COOKIE]}"
+            try:
+                token = self._authenticate(emulator, authorization)
+            except EmulatorError as error:
+                return _error_page(error)
+            return HTMLResponse(self._render_home(emulator, token))
+
+        @router.get("/projects/{projectIdOrKey}/issues", response_class=HTMLResponse)
+        def project_issues(
+            request: Request,
+            projectIdOrKey: str,
+            authorization: str | None = Header(default=None),
+        ) -> HTMLResponse:
+            if authorization is None and TOKEN_COOKIE in request.cookies:
+                authorization = f"Bearer {request.cookies[TOKEN_COOKIE]}"
+            try:
+                token = self._authenticate(emulator, authorization)
+                project = self.visible_project(emulator, token, projectIdOrKey)
+            except EmulatorError as error:
+                return _error_page(error)
+            return HTMLResponse(self._render_project(emulator, project, token))
+
         @router.get("/browse/{issueIdOrKey}", response_class=HTMLResponse)
         def browse(
             request: Request,
@@ -2031,59 +2069,212 @@ class JiraFacade:
             token: str, next_page: str | None = Query(default=None, alias="next")
         ) -> Response:
             try:
-                held = self._authenticate(emulator, f"Bearer {token}")
+                self._authenticate(emulator, f"Bearer {token}")
             except EmulatorError as error:
                 return _error_page(error)
-            if next_page is not None and next_page.startswith(self.prefix + "/browse/"):
-                reply: Response = RedirectResponse(next_page, status_code=303)
-            else:
-                who = (
-                    emulator.world.person(held.person).name if held.person else "an app"
-                )
-                reply = HTMLResponse(
-                    _document("Signed in", f"<p>Signed in as {html.escape(who)}.</p>")
-                )
+            if next_page is None or not next_page.startswith(
+                (self.prefix + "/browse/", self.prefix + "/projects/")
+            ):
+                next_page = self.prefix + "/"
+            reply = RedirectResponse(next_page, status_code=303)
             reply.set_cookie(TOKEN_COOKIE, token, httponly=True, samesite="lax")
             return reply
 
         return router
 
+    def _page(
+        self,
+        emulator: Emulator,
+        token: Token,
+        title: str,
+        *,
+        current: str | None,
+        header: str,
+        content: str,
+    ) -> str:
+        """A page in the site shell: the projects the reader opens in the sidebar."""
+        world = emulator.world
+        projects = [
+            pages.NavItem(
+                href=f"{self.prefix}/projects/{p.key}/issues",
+                label=p.name,
+                current=p.key == current,
+                note=p.key,
+            )
+            for p in sorted(world.projects, key=lambda p: p.key)
+            if self.can_browse(emulator, token, p)
+            or self.administers(emulator, token, p)
+        ]
+        return pages.shell(
+            title,
+            look="tracker",
+            world=world,
+            reader=token.person,
+            sidebar=pages.nav([("Projects", projects)]),
+            header=header,
+            content=content,
+        )
+
+    def _render_home(self, emulator: Emulator, token: Token) -> str:
+        """The projects whose page *token* opens, by key, each with the number of
+        its issues the caller reads and a link to its project page."""
+        world = emulator.world
+        read: dict[str, int] = {}
+        for view in self.visible_issues(emulator, token):
+            read[view.project] = read.get(view.project, 0) + 1
+        rows = "".join(
+            f'<tr><td><a href="{self.prefix}/projects/{html.escape(p.key)}/issues">'
+            f"{html.escape(p.key)}</a></td>"
+            f"<td>{html.escape(p.name)}</td><td>{read.get(p.key, 0)}</td></tr>"
+            for p in sorted(world.projects, key=lambda p: p.key)
+            if self.can_browse(emulator, token, p)
+            or self.administers(emulator, token, p)
+        )
+        header = (
+            "<h1>Projects</h1>"
+            f'<p class="where">{html.escape(world.installation.name)}</p>'
+        )
+        content = (
+            "<table><thead><tr><th>Key</th><th>Project</th><th>Issues</th></tr>"
+            f"</thead><tbody>{rows}</tbody></table>"
+        )
+        return self._page(
+            emulator,
+            token,
+            world.installation.name,
+            current=None,
+            header=header,
+            content=content,
+        )
+
+    def _render_project(
+        self, emulator: Emulator, project: Project, token: Token
+    ) -> str:
+        """The issues of *project* the caller reads, by number: key, summary,
+        status, assignee and security level."""
+        world = emulator.world
+        views = sorted(
+            (
+                v
+                for v in self.visible_issues(emulator, token)
+                if v.project == project.key
+            ),
+            key=lambda v: (int(v.key.rsplit("-", 1)[1]), v.key),
+        )
+        rows = "".join(
+            f'<tr><td><a href="{self.prefix}/browse/{html.escape(v.key)}">'
+            f"{html.escape(v.key)}</a></td>"
+            f"<td>{html.escape(v.summary)}</td>"
+            f"<td>{_status(v.status)}</td>"
+            f"<td>{_person(world, v.assignee)}</td>"
+            f"<td>{_level(world, v.security)}</td></tr>"
+            for v in views
+        )
+        title = f"{project.name} ({project.key})"
+        header = (
+            f'<p class="crumbs"><a href="{self.prefix}/">Projects</a></p>'
+            f"<h1>{html.escape(project.name)}</h1>"
+            f'<p class="where">{len(views)} issue{"" if len(views) == 1 else "s"}</p>'
+        )
+        content = (
+            "<table><thead><tr><th>Key</th><th>Summary</th><th>Status</th>"
+            "<th>Assignee</th><th>Security</th></tr></thead>"
+            f"<tbody>{rows}</tbody></table>"
+        )
+        return self._page(
+            emulator,
+            token,
+            title,
+            current=project.key,
+            header=header,
+            content=content,
+        )
+
     def _render_issue(self, emulator: Emulator, view: IssueView, token: Token) -> str:
+        """The issue: description and the comments the caller reads, a restricted
+        one marked with its group or role; its fields beside them."""
         world = emulator.world
         comments = "".join(
-            f'<li id="comment-{c.id}"><b>{html.escape(world.person(c.author).name)}</b> '
-            f"<time>{c.created.strftime('%Y-%m-%d %H:%M UTC')}</time>"
-            f"{' (edited)' if c.updated != c.created else ''}"
-            f"{markup_html(c.body)}</li>"
+            _comment_item(world, c)
             for c in self.readable_comments(world, token.person, view)
         )
+        project = world.project(view.project)
+        name = project.name if project is not None else view.project
         title = f"[{view.key}] {view.summary}"
-        body = (
-            f"<h1>{html.escape(title)}</h1>"
-            f'<p class="where">{html.escape(view.status)} · '
-            f"{html.escape(world.installation.name)}</p>"
-            f'<section class="description">{markup_html(view.description)}</section>'
-            f"<h2>Comments</h2><ol>{comments}</ol>"
+        header = (
+            f'<p class="crumbs"><a href="{self.prefix}/">Projects</a> / '
+            f'<a href="{self.prefix}/projects/{html.escape(view.project)}/issues">'
+            f"{html.escape(name)}</a> / {html.escape(view.key)}</p>"
+            f"<h1>{html.escape(view.summary)}</h1>"
         )
-        return _document(title, body)
+        fields = (
+            ("Status", _status(view.status)),
+            ("Assignee", _person(world, view.assignee)),
+            ("Reporter", _person(world, view.issue.reporter)),
+            ("Type", html.escape(view.issue.issuetype)),
+            ("Priority", html.escape(view.priority)),
+            (
+                "Security level",
+                _level(world, view.security) or '<span class="none">None</span>',
+            ),
+            ("Created", pages.stamp(view.issue.created)),
+            ("Updated", pages.stamp(view.updated)),
+        )
+        details = "".join(f"<dt>{k}</dt><dd>{v}</dd>" for k, v in fields)
+        content = (
+            '<div class="issue"><div>'
+            "<h2>Description</h2>"
+            f'<section class="description">{markup_html(view.description)}</section>'
+            f'<h2>Comments</h2><ol class="comments">{comments}</ol></div>'
+            f'<aside><dl class="fields">{details}</dl></aside></div>'
+        )
+        return self._page(
+            emulator,
+            token,
+            title,
+            current=view.project,
+            header=header,
+            content=content,
+        )
 
 
-_STYLE = (
-    "body{font:15px/1.5 system-ui,sans-serif;max-width:44rem;margin:2rem auto;"
-    "padding:0 1rem;color:#172b4d}ol{list-style:none;padding:0}"
-    "li{padding:.5rem .75rem;border-left:3px solid #dfe1e6;margin:.5rem 0}"
-    "li:target{border-color:#0c66e4;background:#e9f2ff}time{color:#626f86;"
-    "font-size:.85em}p{margin:.25rem 0}.where{color:#626f86}"
-)
-
-
-def _document(title: str, body: str) -> str:
+def _comment_item(world: World, comment: CommentView) -> str:
+    """One comment: avatar, author, time; a restricted one names its group or role."""
+    author = world.person(comment.author).name
+    restricted = ""
+    if comment.visibility is not None:
+        restricted = (
+            f'<span class="restricted-to">{pages.LOCK}'
+            f"Restricted to {html.escape(comment.visibility[1])}</span>"
+        )
+    edited = " (edited)" if comment.updated != comment.created else ""
     return (
-        '<!doctype html><html lang="en"><head><meta charset="utf-8">'
-        '<meta name="viewport" content="width=device-width,initial-scale=1">'
-        f"<title>{html.escape(title)}</title><style>{_STYLE}</style></head>"
-        f"<body>{body}</body></html>"
+        f'<li class="cmt{" restricted" if restricted else ""}" '
+        f'id="comment-{comment.id}">{pages.avatar(world, comment.author)}<div>'
+        f"<div><b>{html.escape(author)}</b>{pages.stamp(comment.created)}"
+        f"{edited}{restricted}</div>{markup_html(comment.body)}</div></li>"
     )
+
+
+def _status(name: str) -> str:
+    """A status as a lozenge, coloured by its category."""
+    category = STATUSES.get(name, ("", "indeterminate", ""))[1]
+    return f'<span class="st {category}">{html.escape(name)}</span>'
+
+
+def _person(world: World, key: str | None) -> str:
+    """A person with their avatar; ``Unassigned`` for none."""
+    if key is None:
+        return '<span class="none">Unassigned</span>'
+    return pages.person(world, key)
+
+
+def _level(world: World, level_id: str | None) -> str:
+    """An issue security level's name with a lock; empty for none."""
+    level = world.security_level(level_id)
+    if level is None:
+        return ""
+    return f'<span class="person">{pages.LOCK}{html.escape(level.name)}</span>'
 
 
 def _error_page(error: EmulatorError) -> HTMLResponse:
@@ -2094,7 +2285,7 @@ def _error_page(error: EmulatorError) -> HTMLResponse:
     else:
         status, text = 404, NOT_VISIBLE
     return HTMLResponse(
-        _document("Not available", f"<p>{html.escape(text)}</p>"),
+        pages.plain("Not available", text),
         status_code=status,
         headers={k: v for k, v in error.headers.items() if k == "Retry-After"},
     )

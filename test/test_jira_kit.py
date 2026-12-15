@@ -5,6 +5,8 @@ episodes and Jira's native access data cast as graph elements."""
 from __future__ import annotations
 
 import json
+from collections.abc import Iterator
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -19,15 +21,18 @@ from graflo_sources.emulator.testing import LiveEmulator
 from graflo_sources.emulator.testing import live_emulator as serve
 from graflo_sources.emulator.world import World, load_world
 from graflo_sources.episodes import build_episodes
+from graflo_sources.index import index_config, landed_records
 from graflo_sources.kit import Kit, check_kit, load_kit
-from graflo_sources.lake import MemoryLake
+from graflo_sources.lake import FileLake, MemoryLake
 from graflo_sources.lander import ApiConnection, LandResult, land, landed_document
 from graflo_sources.records import build_source_records, record_containers
 
-from .conftest import KITS
+from .conftest import KITS, Landing
 
-SITE = "T0KESTREL"
-ANN, RAVI, MEI, JONAS = (f"5f2a1c0e9b3d4a0017a1b00{n}" for n in (1, 2, 3, 4))
+WORLDS = Path(__file__).resolve().parent / "worlds"
+
+SITE = "T0ORCHARD"
+ADA, RAJ, KIM, JON = (f"5f2a1c0e9b3d4a0017a1b00{n}" for n in (1, 2, 3, 4))
 SUP, SEC = "10001", "10002"
 STAFF = "10200"  # SUP's "Staff only" security level
 ISSUE_RESOURCES = ["users", "projects", "issues", "comments"]
@@ -47,12 +52,27 @@ OPEN = {"security_level_id": ""}
 
 @pytest.fixture
 def emulator_world() -> World:
-    return load_world(name="support")
+    return load_world(WORLDS / "access.yaml")
 
 
 @pytest.fixture
 def jira_kit() -> Kit:
     return load_kit(KITS / "jira")
+
+
+@pytest.fixture(scope="module")
+def shared_ada() -> Iterator[Landing]:
+    """The access world landed once as Ada, for the tests that only read it."""
+    with serve(create_app(load_world(WORLDS / "access.yaml"))) as live:
+        lake = MemoryLake()
+        yield Landing(
+            live, _land(load_kit(KITS / "jira"), live, lake, "jira-emu-ada"), lake
+        )
+
+
+@pytest.fixture
+def ada(shared_ada: Landing) -> Landing:
+    return shared_ada.copy()
 
 
 def _land(
@@ -81,10 +101,8 @@ def test_the_jira_kit_checks_clean(jira_kit: Kit) -> None:
     assert jira_kit.provider == "jira"
 
 
-def test_a_site_admin_lands_issues_comments_roles_and_grants(
-    jira_kit: Kit, live_emulator: LiveEmulator
-) -> None:
-    result = _land(jira_kit, live_emulator, MemoryLake(), "jira-emu-ann")
+def test_a_site_admin_lands_issues_comments_roles_and_grants(ada: Landing) -> None:
+    result = ada.result
     assert _ids(result, "issues") == {SUP42, SUP47, SUP48, SUP49, SUP50, SEC7}
     assert _ids(result, "projects") == {SUP, SEC}
     assert len(_ids(result, "users")) == 8
@@ -105,7 +123,7 @@ def test_a_site_admin_lands_issues_comments_roles_and_grants(
         a["actorUser"]["accountId"]
         for a in actors
         if a and a["role"] == 10101 and "actorUser" in a
-    } == {ANN}
+    } == {ADA}
     assert {
         a["actorGroup"]["name"]
         for a in actors
@@ -127,12 +145,12 @@ def test_a_re_pull_from_the_watermark_lands_only_the_changed_issue(
     jira_kit: Kit, live_emulator: LiveEmulator
 ) -> None:
     lake = MemoryLake()
-    first = _land(jira_kit, live_emulator, lake, "jira-emu-ann")
+    first = _land(jira_kit, live_emulator, lake, "jira-emu-ada")
     first_units = build_source_records(first.records, jira_kit.texts, lake).records
     live_emulator.emulator.advance(2 * 3600)  # past the correcting comment
     since = {"jira_issues": first.high_water["jira_issues"]}  # as printed
     held = set(lake.objects)
-    again = _land(jira_kit, live_emulator, lake, "jira-emu-ann", since=since)
+    again = _land(jira_kit, live_emulator, lake, "jira-emu-ada", since=since)
     # the search returns the issues updated since the mark's minute
     assert _ids(again, "issues") == {SUP42, SUP47}
     assert _ids(again, "issues", written=True) == {SUP42}
@@ -177,7 +195,7 @@ def test_the_printed_mark_resumes_as_a_jql_minute(
         jira_kit,
         live_emulator,
         MemoryLake(),
-        "jira-emu-ann",
+        "jira-emu-ada",
         since={"jira_issues": "2026-10-15T15:34:00.000+0000"},
         resources=["issues"],
     )
@@ -187,45 +205,45 @@ def test_the_printed_mark_resumes_as_a_jql_minute(
 def test_a_token_lands_only_the_projects_its_person_may_browse(
     jira_kit: Kit, live_emulator: LiveEmulator
 ) -> None:
-    jonas = _land(
+    jon = _land(
         jira_kit,
         live_emulator,
         MemoryLake(),
-        "jira-emu-jonas",
+        "jira-emu-jon",
         resources=ISSUE_RESOURCES,
     )
-    assert _ids(jonas, "issues") == {SUP42, SUP47}
-    assert _ids(jonas, "projects") == {SUP}
-    assert not any(i.startswith((SEC7, SUP48)) for i in _ids(jonas, "comments"))
+    assert _ids(jon, "issues") == {SUP42, SUP47}
+    assert _ids(jon, "projects") == {SUP}
+    assert not any(i.startswith((SEC7, SUP48)) for i in _ids(jon, "comments"))
     # comments restricted to a role or a group he is not in are not served to him
-    assert _ids(jonas, "comments") == {
+    assert _ids(jon, "comments") == {
         f"{SUP42}:10301",
         f"{SUP42}:10302",
         f"{SUP47}:10304",
     }
-    ravi = _land(
+    raj = _land(
         jira_kit,
         live_emulator,
         MemoryLake(),
-        "jira-emu-ravi",
+        "jira-emu-raj",
         resources=ISSUE_RESOURCES,
     )
-    assert {SEC7, SUP48, SUP49, SUP50} <= _ids(ravi, "issues")
+    assert {SEC7, SUP48, SUP49, SUP50} <= _ids(raj, "issues")
     # roles and permission schemes are a site admin's to read
     with pytest.raises(requests.HTTPError) as caught:
         _land(
-            jira_kit, live_emulator, MemoryLake(), "jira-emu-ravi", resources=["roles"]
+            jira_kit, live_emulator, MemoryLake(), "jira-emu-raj", resources=["roles"]
         )
     assert caught.value.response is not None
     assert caught.value.response.status_code == 404
 
 
 def test_source_records_carry_sections_permalinks_containers_and_person_keys(
-    jira_kit: Kit, live_emulator: LiveEmulator
+    jira_kit: Kit, ada: Landing
 ) -> None:
-    lake = MemoryLake()
-    landed = _land(jira_kit, live_emulator, lake, "jira-emu-ann")
-    site = f"{live_emulator.base_url}/jira"
+    lake = ada.lake
+    landed = ada.result
+    site = f"{ada.live.base_url}/jira"
     result = build_source_records(landed.records, jira_kit.texts, lake, base_url=site)
     # restricted text is emitted, under its native container
     assert result.skipped == []
@@ -266,39 +284,39 @@ def test_source_records_carry_sections_permalinks_containers_and_person_keys(
     site_section = records["jira:10042#site"]
     assert site_section.media_type == "text/plain" and site_section.lake_pointer == ""
     assert lake.get(site_section.lake_key).decode() == (
-        "Site\n\nBerlin, pump hall 2. The customer's plant operations team is the contact."
+        "Site\n\nOslo, clinic 2. The customer's IT team is the contact."
     )
     assert site_section.thread_id == "jira:10042"
     assert site_section.metadata == {"key": "SUP-42"}
-    assert site_section.author_key == "jonas.weber@kestrel-pumps.example"
+    assert site_section.author_key == "jon.berg@orchard-labs.example"
     assert site_section.written_at == "2026-10-13T08:12:00.000+0000"  # fields.created
     assert site_section.source_uri == f"{site}/browse/SUP-42"
     comment = records["jira:10207:10305"]
     assert comment.thread_id == "jira:10207"
     assert comment.metadata == {"key": "SEC-7"}
-    assert comment.author_key == "mei.tanaka@kestrel-pumps.example"
+    assert comment.author_key == "kim.sato@orchard-labs.example"
     assert comment.source_uri == f"{site}/browse/SEC-7?focusedCommentId=10305"
 
     # the permalink opens the issue page, for a reader of its project only
     page = requests.get(
         comment.source_uri or "",
-        headers={"Authorization": "Bearer jira-emu-ravi"},
+        headers={"Authorization": "Bearer jira-emu-raj"},
         timeout=5,
     )
     assert page.status_code == 200 and 'id="comment-10305"' in page.text
     hidden = requests.get(
         comment.source_uri or "",
-        headers={"Authorization": "Bearer jira-emu-jonas"},
+        headers={"Authorization": "Bearer jira-emu-jon"},
         timeout=5,
     )
-    assert hidden.status_code == 404 and "Lyon" not in hidden.text
+    assert hidden.status_code == 404 and "Porto" not in hidden.text
 
 
 def test_records_and_issues_land_on_the_persons_agent(
-    jira_kit: Kit, live_emulator: LiveEmulator
+    jira_kit: Kit, ada: Landing
 ) -> None:
-    lake = MemoryLake()
-    landed = _land(jira_kit, live_emulator, lake, "jira-emu-ann")
+    lake = ada.lake
+    landed = ada.result
     model = jira_kit.manifest().require_ingestion_model()
     record = next(
         r
@@ -312,12 +330,12 @@ def test_records_and_issues_land_on_the_persons_agent(
     )
     (agent,) = entities["Agent"]
     assert agent == {
-        "agent_id": "ann.becker@kestrel-pumps.example",
-        "atlassian_id": ANN,
+        "agent_id": "ada.holm@orchard-labs.example",
+        "atlassian_id": ADA,
     }
     ((source, target, props),) = entities[("SourceRecord", "Agent", "wasAttributedTo")]
     assert source["source_record_id"] == record.source_record_id
-    assert target["agent_id"] == "ann.becker@kestrel-pumps.example"
+    assert target["agent_id"] == "ada.holm@orchard-labs.example"
     assert props == {"role": "author"}
 
     issue = next(
@@ -330,12 +348,12 @@ def test_records_and_issues_land_on_the_persons_agent(
     assert {
         "key": "SUP-47",
         "issue_id": "10047",
-        "summary": "Berlin P-200 stops intermittently",
+        "summary": "Oslo sync stops intermittently",
         "status": "Closed",
         "priority": "Medium",
         "issue_type": "Bug",
-        "created": "2026-10-13T14:05:00.000+0000",
-        "updated": "2026-10-15T15:34:00.000+0000",
+        "created": datetime(2026, 10, 13, 14, 5, tzinfo=UTC),
+        "updated": datetime(2026, 10, 15, 15, 34, tzinfo=UTC),
         "project_id": SUP,
         "security_level_id": None,
         "parent_id": None,
@@ -343,7 +361,7 @@ def test_records_and_issues_land_on_the_persons_agent(
     ((_, project, _),) = cast[("Issue", "Project", "inProject")]
     assert project == {"project_id": SUP}
     ((_, reporter, _),) = cast[("Issue", "Agent", "reportedBy")]
-    assert reporter == {"atlassian_id": ANN}
+    assert reporter == {"atlassian_id": ADA}
     # the outward link, named by its type; SUP-42 holds the inward side and writes none
     ((frm, to, _),) = cast[("Issue", "Issue", "duplicates")]
     assert (frm["issue_id"], to) == (SUP47, {"issue_id": SUP42})
@@ -368,10 +386,10 @@ def test_records_and_issues_land_on_the_persons_agent(
 
 
 def test_every_record_is_about_its_issue_and_its_episode_knows_it(
-    jira_kit: Kit, live_emulator: LiveEmulator
+    jira_kit: Kit, ada: Landing
 ) -> None:
-    lake = MemoryLake()
-    landed = _land(jira_kit, live_emulator, lake, "jira-emu-ann")
+    lake = ada.lake
+    landed = ada.result
     records = build_source_records(landed.records, jira_kit.texts, lake).records
     model = jira_kit.manifest().require_ingestion_model()
     resource = model.fetch_resource("source_records")
@@ -444,7 +462,7 @@ def test_episodes_carry_the_issues_earlier_text_and_the_later_correction(
 ) -> None:
     lake = MemoryLake()
     live_emulator.emulator.advance(2 * 3600)
-    landed = _land(jira_kit, live_emulator, lake, "jira-emu-ann")
+    landed = _land(jira_kit, live_emulator, lake, "jira-emu-ada")
     records = build_source_records(landed.records, jira_kit.texts, lake).records
     episodes = {e.source_id: e for e in build_episodes(records, lake, context_window=5)}
     correction = episodes["jira:10042:10303"]
@@ -457,7 +475,7 @@ def test_episodes_carry_the_issues_earlier_text_and_the_later_correction(
         "jira:10042:10301",
         "jira:10042:10302",
     ]
-    assert "firmware 3.1" in correction.context[3].text
+    assert "build 3.1" in correction.context[3].text
     assert correction.metadata["thread_id"] == "jira:10042"
     assert correction.metadata["container.project_id"] == SUP
     # restricted comments of the thread are in other containers: never context
@@ -490,10 +508,10 @@ def _written(docs: list[dict[str, Any]], identity: str) -> list[dict[str, Any]]:
 
 
 def test_jiras_access_data_is_cast_as_its_own_graph_elements(
-    jira_kit: Kit, live_emulator: LiveEmulator
+    jira_kit: Kit, ada: Landing
 ) -> None:
-    lake = MemoryLake()
-    result = _land(jira_kit, live_emulator, lake, "jira-emu-ann")
+    lake = ada.lake
+    result = ada.result
     cast = _cast(jira_kit, result, lake)
     accounts = {a["account_id"]: a for a in cast["JiraAccount"]}
     assert len(accounts) == len(cast["JiraAccount"]) == 8
@@ -501,7 +519,7 @@ def test_jiras_access_data_is_cast_as_its_own_graph_elements(
         type(a["active"]) is bool and a["account_type"] for a in accounts.values()
     )
     assert accounts["5f2a1c0e9b3d4a0017a1b006"]["active"] is False
-    app = accounts["712020:5e0c2b9a-kestrel-sync"]
+    app = accounts["712020:5e0c2b9a-orchard-sync"]
     assert (app["account_type"], app["app_type"]) == ("app", "service")
     assert accounts["5f2a1c0e9b3d4a0017a1b007"]["email"] is None  # hidden
 
@@ -528,7 +546,7 @@ def test_jiras_access_data_is_cast_as_its_own_graph_elements(
     }
     assert (
         "user",
-        "712020:5e0c2b9a-kestrel-sync",
+        "712020:5e0c2b9a-orchard-sync",
         "atlassian-addons-project-access",
         SUP,
     ) in actors
@@ -570,8 +588,8 @@ def test_jiras_access_data_is_cast_as_its_own_graph_elements(
     assert member_in == {(10400, STAFF), (10401, STAFF)}
     projects = {p["project_id"]: p for p in _written(cast["Project"], "key")}
     assert {k: p["lead_account_id"] for k, p in projects.items()} == {
-        SUP: ANN,
-        SEC: RAVI,
+        SUP: ADA,
+        SEC: RAJ,
     }
     issues = {i["issue_id"]: i for i in cast["Issue"] if "key" in i}
     assert (
@@ -582,10 +600,10 @@ def test_jiras_access_data_is_cast_as_its_own_graph_elements(
 
 
 def test_restricted_records_land_with_their_container_fields(
-    jira_kit: Kit, live_emulator: LiveEmulator
+    jira_kit: Kit, ada: Landing
 ) -> None:
-    lake = MemoryLake()
-    landed = _land(jira_kit, live_emulator, lake, "jira-emu-ann")
+    lake = ada.lake
+    landed = ada.result
     model = jira_kit.manifest().require_ingestion_model()
     record = next(
         r
@@ -603,10 +621,11 @@ def test_restricted_records_land_with_their_container_fields(
         for k in ("project_id", "security_level_id", "visibility_type", "visibility_id")
     } == {
         "project_id": SUP,
-        "security_level_id": "",
+        "security_level_id": None,
         "visibility_type": "role",
         "visibility_id": "10002",
     }
+    assert source["written_at"] == datetime.fromisoformat(record.written_at)
     assert "zone_key" not in source
 
 
@@ -618,7 +637,7 @@ def test_an_inactive_token_lands_nothing(
             jira_kit,
             live_emulator,
             MemoryLake(),
-            "jira-emu-olaf",
+            "jira-emu-otto",
             resources=ISSUE_RESOURCES,
         )
     assert caught.value.response is not None
@@ -628,8 +647,7 @@ def test_an_inactive_token_lands_nothing(
 def test_the_cli_lands_jira_and_emits_its_records(
     live_emulator: LiveEmulator, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("JIRA_SOURCE_TOKEN", "jira-emu-ann")
-    index = tmp_path / "landed.jsonl"
+    monkeypatch.setenv("JIRA_SOURCE_TOKEN", "jira-emu-ada")
     runner = CliRunner()
     landed = runner.invoke(
         main,
@@ -645,8 +663,6 @@ def test_the_cli_lands_jira_and_emits_its_records(
             str(tmp_path / "lake"),
             "--installation",
             SITE,
-            "--index",
-            str(index),
         ],
     )
     assert landed.exit_code == 0, landed.output
@@ -660,8 +676,9 @@ def test_the_cli_lands_jira_and_emits_its_records(
             str(KITS / "jira"),
             "--lake",
             str(tmp_path / "lake"),
-            "--index",
-            str(index),
+            "--installation",
+            SITE,
+            "--all",
             "--base-url",
             f"{live_emulator.base_url}/jira",
             "--out",
@@ -680,8 +697,7 @@ def test_the_cli_lands_jira_and_emits_its_records(
 def test_the_cli_lands_only_the_resources_named(
     live_emulator: LiveEmulator, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("JIRA_SOURCE_TOKEN", "jira-emu-jonas")  # no site admin
-    index = tmp_path / "landed.jsonl"
+    monkeypatch.setenv("JIRA_SOURCE_TOKEN", "jira-emu-jon")  # no site admin
     names = [arg for resource in ISSUE_RESOURCES for arg in ("--resource", resource)]
     result = CliRunner().invoke(
         main,
@@ -697,30 +713,32 @@ def test_the_cli_lands_only_the_resources_named(
             str(tmp_path / "lake"),
             "--installation",
             SITE,
-            "--index",
-            str(index),
             *names,
         ],
     )
     assert result.exit_code == 0, result.output
-    rows = [json.loads(line) for line in index.read_text().splitlines()]
-    assert {r["resource"] for r in rows} == set(ISSUE_RESOURCES)
-    assert {r["record_id"] for r in rows if r["resource"] == "issues"} == {SUP42, SUP47}
+    rows = landed_records(
+        index_config(FileLake(tmp_path / "lake"), SITE, "jira"),
+        installation=SITE,
+        kit="jira",
+    )
+    assert {r.resource for r in rows} == set(ISSUE_RESOURCES)
+    assert {r.record_id for r in rows if r.resource == "issues"} == {SUP42, SUP47}
 
 
 def test_a_moved_issue_keeps_its_ids(jira_kit: Kit) -> None:
-    raw = load_world(name="support").model_dump(mode="json")
+    raw = load_world(WORLDS / "access.yaml").model_dump(mode="json")
     sup47 = next(i for i in raw["issues"] if i["key"] == "SUP-47")
     sup47["edits"].append(
         {"at": "2026-10-16T12:00:00Z", "key": "SEC-9", "project": "SEC"}
     )
-    sup47["summary"] = "Berlin P-200 stops now and then"
+    sup47["summary"] = "Oslo sync stops now and then"
     with serve(create_app(World.model_validate(raw))) as live:
         lake = MemoryLake()
-        before = _land(jira_kit, live, lake, "jira-emu-ann")
+        before = _land(jira_kit, live, lake, "jira-emu-ada")
         units = build_source_records(before.records, jira_kit.texts, lake).records
         live.emulator.advance(4 * 3600)
-        after = _land(jira_kit, live, lake, "jira-emu-ann")
+        after = _land(jira_kit, live, lake, "jira-emu-ada")
         moved = build_source_records(after.records, jira_kit.texts, lake).records
     assert _ids(after, "issues") == _ids(before, "issues")
     old = {u.source_record_id: u for u in units if u.thread_id == "jira:10047"}
@@ -768,10 +786,10 @@ STAMPED = {
 
 
 def test_every_access_edge_and_its_container_carry_the_runs_stamp(
-    jira_kit: Kit, live_emulator: LiveEmulator
+    jira_kit: Kit, ada: Landing
 ) -> None:
-    lake = MemoryLake()
-    result = _land(jira_kit, live_emulator, lake, "jira-emu-ann")
+    lake = ada.lake
+    result = ada.result
     cast = _cast(jira_kit, result, lake)
     stamp = "2026-10-16T09:00:00.000000Z"
     for kind in STAMPED:
@@ -795,10 +813,10 @@ def test_every_access_edge_and_its_container_carry_the_runs_stamp(
 
 
 def test_native_access_types_are_cast_once_per_identity_and_never_as_stubs(
-    jira_kit: Kit, live_emulator: LiveEmulator
+    jira_kit: Kit, ada: Landing
 ) -> None:
-    lake = MemoryLake()
-    cast = _cast(jira_kit, _land(jira_kit, live_emulator, lake, "jira-emu-ann"), lake)
+    lake = ada.lake
+    cast = _cast(jira_kit, ada.result, lake)
     for kind, identity in NATIVE.items():
         ids = [d[identity] for d in cast[kind]]
         assert len(ids) == len(set(ids)), kind
@@ -808,7 +826,7 @@ def test_native_access_types_are_cast_once_per_identity_and_never_as_stubs(
 def test_a_moved_or_re_levelled_issue_re_lands_with_its_new_container(
     jira_kit: Kit,
 ) -> None:
-    raw = load_world(name="support").model_dump(mode="json")
+    raw = load_world(WORLDS / "access.yaml").model_dump(mode="json")
     sup47 = next(i for i in raw["issues"] if i["key"] == "SUP-47")
     sup47["edits"].append(
         {"at": "2026-10-16T12:00:00Z", "key": "SEC-9", "project": "SEC"}
@@ -817,9 +835,9 @@ def test_a_moved_or_re_levelled_issue_re_lands_with_its_new_container(
     sup42["edits"].append({"at": "2026-10-16T12:00:00Z", "security": STAFF})
     with serve(create_app(World.model_validate(raw))) as live:
         lake = MemoryLake()
-        before = _land(jira_kit, live, lake, "jira-emu-ann")
+        before = _land(jira_kit, live, lake, "jira-emu-ada")
         live.emulator.advance(4 * 3600)
-        after = _land(jira_kit, live, lake, "jira-emu-ann")
+        after = _land(jira_kit, live, lake, "jira-emu-ada")
     combined = [*before.records, *after.records]
     for order in (combined, list(reversed(combined))):
         records = {
@@ -832,19 +850,23 @@ def test_a_moved_or_re_levelled_issue_re_lands_with_its_new_container(
         assert records["jira:10042:10301"].container["security_level_id"] == STAFF
 
 
-def test_each_issue_and_comment_record_has_its_units_container(
-    jira_kit: Kit, live_emulator: LiveEmulator
+def test_each_issue_comment_and_project_record_has_its_container(
+    jira_kit: Kit, ada: Landing
 ) -> None:
     assert jira_kit.content_resources == {"issues", "comments"}
-    lake = MemoryLake()
-    landed = _land(jira_kit, live_emulator, lake, "jira-emu-ann")
+    assert jira_kit.contained_resources == {"issues", "comments", "projects"}
+    lake = ada.lake
+    landed = ada.result
     containers = record_containers(jira_kit, landed.records, lake)
 
     assert set(containers) == {
         (r.resource, r.record_id)
         for r in landed.records
-        if r.resource in {"issues", "comments"}
+        if r.resource in {"issues", "comments", "projects"}
     }
+    # a project is in itself
+    assert containers[("projects", SUP)] == {"project_id": SUP}
+    assert containers[("projects", SEC)] == {"project_id": SEC}
     assert containers[("issues", SUP42)] == {"project_id": SUP, **OPEN, **PUBLIC}
     # a sub-task is at its parent's level
     assert containers[("issues", SUP49)] == {
@@ -879,7 +901,7 @@ def test_a_comment_whose_issue_was_not_landed_has_no_container(
 ) -> None:
     lake = MemoryLake()
     landed = _land(
-        jira_kit, live_emulator, lake, "jira-emu-ann", resources=["comments"]
+        jira_kit, live_emulator, lake, "jira-emu-ada", resources=["comments"]
     )
     comments = [r for r in landed.records if r.resource == "comments"]
     assert comments

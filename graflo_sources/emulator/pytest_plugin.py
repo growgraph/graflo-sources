@@ -1,9 +1,10 @@
 """Pytest fixtures for the emulator.
 
 Enable with ``pytest_plugins = ["graflo_sources.emulator.pytest_plugin"]`` in a
-``conftest.py``. Each test gets a fresh world.
+``conftest.py`` and override ``emulator_world`` with the world to serve; each
+test gets a fresh one.
 
-* ``emulator_app`` -- the app over the packaged fixture world.
+* ``emulator_app`` -- the app over ``emulator_world``.
 * ``emulator_client`` -- a ``TestClient`` over it, in process.
 * ``live_emulator`` -- the same app on a free local port, for clients that
   need a real socket (``requests``-based readers).
@@ -20,13 +21,13 @@ from fastapi.testclient import TestClient
 from .app import create_app
 from .testing import LiveEmulator
 from .testing import live_emulator as _serve
-from .world import World, load_world
+from .world import World
 
 
 @pytest.fixture
 def emulator_world() -> World:
-    """The packaged fixture world; override to serve another."""
-    return load_world()
+    """The world to serve; a ``conftest.py`` overrides it (``load_world(path)``)."""
+    raise pytest.UsageError("override the emulator_world fixture with a World")
 
 
 @pytest.fixture
