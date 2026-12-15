@@ -9,10 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking:** `land()` indexes each run in the lake, as a graflo graph-tables store at
+  `runs/<installation>/<kit>` (`graflo_sources.index`), and returns its `run_id`; the CLI's
+  `--index` file is gone: `records` takes `--installation` and `--run RUN` or `--all`.
+  Requires `graflo[all,bulk]`.
+- **Breaking:** a lake implements `tables_root(path)`, where its graph-tables stores live.
+
 - **Breaking:** the Slack and Jira kits list a secondary identity's properties under `properties`,
   not `fields`; graflo 1.32.0 is the floor (`graflo[all]>=1.32.0,<2`).
 
 ### Added
+
+- `land(..., resume=<run id>)` and `graflo-sources land --resume` finish a run that stopped part
+  way, past the connectors it read whole; `land --since last` resumes from the index's marks.
+- `graflo-sources runs` lists a kit's indexed runs for an installation.
 
 - **Staleness window:** `texts.yaml` may state `staleness` (an ISO 8601 duration, `Kit.staleness`),
   how far the landed access data may lag the provider; the Slack and Jira kits state one day.

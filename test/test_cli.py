@@ -11,6 +11,7 @@ from click.testing import CliRunner
 
 from graflo_sources.cli import main, open_lake
 from graflo_sources.emulator.testing import LiveEmulator
+from graflo_sources.index import index_config, since_last
 from graflo_sources.lake import FileLake, S3Lake
 
 from .conftest import INSTALLATION, KITS
@@ -27,7 +28,7 @@ def test_land_records_and_episodes_chain_through_files(
     monkeypatch.setenv("EXAMPLE_SOURCE_TOKEN", "emu-bruno")
     runner = CliRunner()
     kit = str(KITS / "example")
-    lake, index = tmp_path / "lake", tmp_path / "landed.jsonl"
+    lake = tmp_path / "lake"
     land = [
         "land",
         "--kit",
@@ -40,8 +41,6 @@ def test_land_records_and_episodes_chain_through_files(
         str(lake),
         "--installation",
         INSTALLATION,
-        "--index",
-        str(index),
     ]
     first = runner.invoke(main, land)
     assert first.exit_code == 0, first.output
@@ -49,27 +48,42 @@ def test_land_records_and_episodes_chain_through_files(
     assert summary["written"] == summary["read"] > 0
     mark = summary["high_water"]["example_messages"]
 
-    again = runner.invoke(main, [*land, "--since", f"example_messages={mark}"])
-    assert json.loads(again.output)["written"] == 0
+    again = runner.invoke(main, [*land, "--since", "last"])
+    assert again.exit_code == 0, again.output
+    resumed = json.loads(again.output)
+    assert resumed["written"] == 0
+    # Nothing newer than the mark: the index keeps it for the next run.
+    third = runner.invoke(main, [*land, "--since", "last"])
+    assert third.exit_code == 0, third.output
+    assert json.loads(third.output)["written"] == 0
+    index = index_config(FileLake(lake), INSTALLATION, "example")
+    assert since_last(index)["example_messages"] == mark
+
+    where = ["--kit", kit, "--lake", str(lake), "--installation", INSTALLATION]
+    runs = runner.invoke(main, ["runs", *where])
+    listed = [json.loads(line) for line in runs.output.splitlines()]
+    assert [r["run_id"] for r in listed][:2] == [summary["run_id"], resumed["run_id"]]
+    assert len(listed) == 3 and all(r["ended_at"] for r in listed)
 
     records = tmp_path / "records.jsonl"
     result = runner.invoke(
         main,
-        [
-            "records",
-            "--kit",
-            kit,
-            "--lake",
-            str(lake),
-            "--index",
-            str(index),
-            "--out",
-            str(records),
-        ],
+        ["records", *where, "--run", summary["run_id"], "--out", str(records)],
     )
     assert result.exit_code == 0, result.output
     ids = [r["source_record_id"] for r in _lines(records)]
     assert ids and not any(i.startswith("example:C201:") for i in ids)
+
+    # The second run read every record again and wrote none.
+    nothing = runner.invoke(main, ["records", *where, "--run", resumed["run_id"]])
+    assert nothing.exit_code == 0 and nothing.output == ""
+    every = runner.invoke(main, ["records", *where, "--all"])
+    assert sorted(
+        r["source_record_id"] for r in map(json.loads, every.output.splitlines())
+    ) == sorted(ids)
+    for refused in (["--all", "--run", "x"], [], ["--run", "nope"]):
+        result = runner.invoke(main, ["records", *where, *refused])
+        assert result.exit_code == 2, result.output
 
     episodes = tmp_path / "episodes.jsonl"
     result = runner.invoke(
@@ -112,8 +126,6 @@ def test_land_refuses_an_unset_token_variable(
             str(tmp_path),
             "--installation",
             INSTALLATION,
-            "--index",
-            str(tmp_path / "i.jsonl"),
         ],
     )
     assert result.exit_code != 0
@@ -158,10 +170,21 @@ def test_land_and_records_run_over_an_s3_lake(
             )
         ),
     )
+    # The fake holds the lake's keys; the index's graph-tables store is local.
+    monkeypatch.setattr(
+        S3Lake, "tables_root", lambda self, path: tmp_path / "tables" / path
+    )
     monkeypatch.setenv("EXAMPLE_SOURCE_TOKEN", "emu-bruno")
     runner = CliRunner()
-    index, records = tmp_path / "landed.jsonl", tmp_path / "records.jsonl"
-    common = ["--kit", str(KITS / "example"), "--lake", "s3://lakes/acme"]
+    records = tmp_path / "records.jsonl"
+    common = [
+        "--kit",
+        str(KITS / "example"),
+        "--lake",
+        "s3://lakes/acme",
+        "--installation",
+        INSTALLATION,
+    ]
     landed = runner.invoke(
         main,
         [
@@ -171,10 +194,6 @@ def test_land_and_records_run_over_an_s3_lake(
             live_emulator.base_url,
             "--token-env",
             "EXAMPLE_SOURCE_TOKEN",
-            "--installation",
-            INSTALLATION,
-            "--index",
-            str(index),
         ],
     )
     assert landed.exit_code == 0, landed.output
@@ -182,9 +201,7 @@ def test_land_and_records_run_over_an_s3_lake(
         bucket == "lakes" and key.startswith("acme/lake/")
         for bucket, key in client.objects
     )
-    result = runner.invoke(
-        main, ["records", *common, "--index", str(index), "--out", str(records)]
-    )
+    result = runner.invoke(main, ["records", *common, "--all", "--out", str(records)])
     assert result.exit_code == 0, result.output
     assert _lines(records)
 
@@ -200,8 +217,6 @@ def _land_args(tmp_path: Path, kit: str, *extra: str) -> list[str]:
         str(tmp_path / "lake"),
         "--installation",
         INSTALLATION,
-        "--index",
-        str(tmp_path / "i.jsonl"),
         *extra,
     ]
 

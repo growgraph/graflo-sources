@@ -20,8 +20,9 @@ from graflo_sources.emulator.testing import LiveEmulator
 from graflo_sources.emulator.testing import live_emulator as serve
 from graflo_sources.emulator.world import World, load_world
 from graflo_sources.episodes import build_episodes
+from graflo_sources.index import index_config, landed_records
 from graflo_sources.kit import Kit, check_kit, load_kit
-from graflo_sources.lake import MemoryLake
+from graflo_sources.lake import FileLake, MemoryLake
 from graflo_sources.lander import ApiConnection, LandResult, land, landed_document
 from graflo_sources.records import build_source_records, record_containers
 
@@ -633,7 +634,6 @@ def test_the_cli_lands_jira_and_emits_its_records(
     live_emulator: LiveEmulator, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("JIRA_SOURCE_TOKEN", "jira-emu-ada")
-    index = tmp_path / "landed.jsonl"
     runner = CliRunner()
     landed = runner.invoke(
         main,
@@ -649,8 +649,6 @@ def test_the_cli_lands_jira_and_emits_its_records(
             str(tmp_path / "lake"),
             "--installation",
             SITE,
-            "--index",
-            str(index),
         ],
     )
     assert landed.exit_code == 0, landed.output
@@ -664,8 +662,9 @@ def test_the_cli_lands_jira_and_emits_its_records(
             str(KITS / "jira"),
             "--lake",
             str(tmp_path / "lake"),
-            "--index",
-            str(index),
+            "--installation",
+            SITE,
+            "--all",
             "--base-url",
             f"{live_emulator.base_url}/jira",
             "--out",
@@ -685,7 +684,6 @@ def test_the_cli_lands_only_the_resources_named(
     live_emulator: LiveEmulator, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("JIRA_SOURCE_TOKEN", "jira-emu-jon")  # no site admin
-    index = tmp_path / "landed.jsonl"
     names = [arg for resource in ISSUE_RESOURCES for arg in ("--resource", resource)]
     result = CliRunner().invoke(
         main,
@@ -701,15 +699,17 @@ def test_the_cli_lands_only_the_resources_named(
             str(tmp_path / "lake"),
             "--installation",
             SITE,
-            "--index",
-            str(index),
             *names,
         ],
     )
     assert result.exit_code == 0, result.output
-    rows = [json.loads(line) for line in index.read_text().splitlines()]
-    assert {r["resource"] for r in rows} == set(ISSUE_RESOURCES)
-    assert {r["record_id"] for r in rows if r["resource"] == "issues"} == {SUP42, SUP47}
+    rows = landed_records(
+        index_config(FileLake(tmp_path / "lake"), SITE, "jira"),
+        installation=SITE,
+        kit="jira",
+    )
+    assert {r.resource for r in rows} == set(ISSUE_RESOURCES)
+    assert {r.record_id for r in rows if r.resource == "issues"} == {SUP42, SUP47}
 
 
 def test_a_moved_issue_keeps_its_ids(jira_kit: Kit) -> None:

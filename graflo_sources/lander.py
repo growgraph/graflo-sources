@@ -9,8 +9,10 @@ written to the lake as canonical JSON under::
 A record that has not changed lands on the key it already has, so a re-pull
 writes nothing; an edited record lands beside its earlier versions.
 
-Every record of one run carries that run's time, ``run_at``, in the index, not
-in the lake. :func:`landed_document` hands a record to a kit manifest with it as
+Each run is indexed as it goes (:mod:`graflo_sources.index`): what each
+connector read, the watermark it reached and the record versions it wrote, cast
+into a graph-tables store beside the records. Every record of one run carries
+that run's time, ``run_at``, in the index, not in the lake. :func:`landed_document` hands a record to a kit manifest with it as
 ``seen_at``: kits stamp membership edges and their containers with it, so an
 edge a later run no longer lands keeps an older ``seen_at`` than its container.
 """
@@ -102,6 +104,7 @@ class LandResult(BaseModel):
     """What one run landed.
 
     Attributes:
+        run_id: The run's id in the index.
         run_at: When the run started.
         records: Every record read, in read order.
         high_water: Per connector name, the watermark to resume from; only
@@ -110,6 +113,7 @@ class LandResult(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
+    run_id: str
     run_at: datetime
     records: list[LandedRecord] = Field(default_factory=list)
     high_water: dict[str, Any] = Field(default_factory=dict)
@@ -211,8 +215,9 @@ def land(
     resources: Iterable[str] | None = None,
     manifest_key: str | None = None,
     clock: Callable[[], datetime] | None = None,
+    resume: str | None = None,
 ) -> LandResult:
-    """Read every API connector of a kit manifest and land each record once.
+    """Read every API connector of a kit manifest, land each record once, index the run.
 
     Args:
         kit: The kit.
@@ -224,6 +229,12 @@ def land(
         resources: Only these resources; all by default.
         manifest_key: The kit manifest; its first by default.
         clock: Source of ``retrieved_at``; UTC now by default.
+        resume: A run that stopped part way: its id. The connectors it read
+            whole are not read again; their records come from the index.
+
+    The run holds the index store until it ends; it commits once at the
+    start, once per connector read whole, and once at the end. An error
+    leaves the committed part and names the run to resume in a note.
 
     A connector with a ``parent`` makes one request per parent record, and its
     rows carry the parent's fields. Its watermark applies to its own requests
@@ -235,36 +246,88 @@ def land(
         the later of *since* and the largest value read.
 
     Raises:
-        LandError: A record lacks its id fields.
+        LandError: A record lacks its id fields, or *resume* names a run
+            that ended or ran another kit manifest.
+        UnknownRunError: The index has no run *resume*.
         LakeConflictError: A key already holds different bytes.
         APIBodyError: A body reported a failure (``ok: false``).
         requests.RequestException: A page failed after core's retries.
     """
+    from .index import (
+        RunInfo,
+        find_run,
+        index_config,
+        list_reads,
+        list_runs,
+        make_run_id,
+        open_run,
+    )
+    from .index import read_records as indexed_reads
+
     now = clock or (lambda: datetime.now(UTC))
     wanted = set(resources) if resources is not None else None
     since = dict(since or {})
-    result = LandResult(run_at=now())
+    config = index_config(lake, installation, kit.name)
+    done = {}
+    run: RunInfo | None = None
+    if resume is None:
+        run_at = now()
+        taken = (run.run_id for run in list_runs(config))
+        run_id = make_run_id(installation, kit.name, run_at, taken)
+    else:
+        run = find_run(config, resume)
+        if run.ended_at is not None:
+            raise LandError(f"run {resume!r} ended; there is nothing to resume")
+        if run.manifest_key != manifest_key:
+            raise LandError(
+                f"run {resume!r} read manifest {run.manifest_key!r}, "
+                f"not {manifest_key!r}"
+            )
+        run_at, run_id = run.started_at, run.run_id
+        done = {r.connector: r for r in list_reads(config, run_id) if r.ended_at}
+    result = LandResult(run_id=run_id, run_at=run_at)
     manifest = kit.manifest(manifest_key)
     bindings = manifest.require_bindings()
     connectors = _api_connectors(manifest)
     provider = _provider(bindings, connectors, connection)
-    for resource, connector, _ in connectors:
-        if wanted is not None and resource not in wanted:
-            continue
-        name = connector.name or connector.hash
-        source = RegistryBuilder.api_source(connector, bindings, provider)
-        if connector.watermark is not None and since.get(name) is not None:
-            params = {
-                **source.config.params,
-                **connector.watermark.render(since[name]),
-            }
-            source = source.model_copy(
-                update={"config": source.config.model_copy(update={"params": params})}
-            )
-        naming = kit.texts.record_spec(resource).id
-        for batch in source.iter_batches():
-            for row in batch:
-                result.records.append(
+    try:
+        with open_run(config, run_id) as index:
+            if run is None:
+                index.begin(
+                    run_at, kit_version=kit.pack.version, manifest_key=manifest_key
+                )
+            else:
+                index.resume(run)
+            for resource, connector, _ in connectors:
+                if wanted is not None and resource not in wanted:
+                    continue
+                name = connector.name or connector.hash
+                read = done.get(name)
+                if read is not None:
+                    result.records.extend(
+                        indexed_reads(
+                            config, read, installation=installation, kit=kit.name
+                        )
+                    )
+                    if read.high_water is not None:
+                        result.high_water[name] = read.high_water
+                    continue
+                started_at = now()
+                source = RegistryBuilder.api_source(connector, bindings, provider)
+                if connector.watermark is not None and since.get(name) is not None:
+                    params = {
+                        **source.config.params,
+                        **connector.watermark.render(since[name]),
+                    }
+                    source = source.model_copy(
+                        update={
+                            "config": source.config.model_copy(
+                                update={"params": params}
+                            )
+                        }
+                    )
+                naming = kit.texts.record_spec(resource).id
+                landed = [
                     _land_one(
                         lake,
                         kit,
@@ -274,12 +337,27 @@ def land(
                         naming,
                         row,
                         now(),
-                        result.run_at,
+                        run_at,
                     )
+                    for batch in source.iter_batches()
+                    for row in batch
+                ]
+                mark = _newer(since.get(name), source.high_water)
+                if source.high_water is not None and mark is not None:
+                    result.high_water[name] = mark
+                index.read(
+                    name,
+                    landed,
+                    started_at=started_at,
+                    ended_at=now(),
+                    since=since.get(name),
+                    high_water=mark if connector.watermark is not None else None,
                 )
-        mark = _newer(since.get(name), source.high_water)
-        if source.high_water is not None and mark is not None:
-            result.high_water[name] = mark
+                result.records.extend(landed)
+            index.end(now())
+    except Exception as exc:
+        exc.add_note(f"landing run {run_id!r} can be resumed")
+        raise
     return result
 
 

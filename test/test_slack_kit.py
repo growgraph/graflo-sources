@@ -5,7 +5,6 @@ records, episodes and Slack's native access data cast as graph elements."""
 from __future__ import annotations
 
 import hashlib
-import json
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -25,8 +24,9 @@ from graflo_sources.emulator.testing import LiveEmulator
 from graflo_sources.emulator.testing import live_emulator as serve
 from graflo_sources.emulator.world import World, load_world
 from graflo_sources.episodes import build_episodes
+from graflo_sources.index import index_config, landed_records
 from graflo_sources.kit import Kit, check_kit
-from graflo_sources.lake import MemoryLake
+from graflo_sources.lake import FileLake, MemoryLake
 from graflo_sources.lander import (
     ApiConnection,
     LandedRecord,
@@ -483,7 +483,6 @@ def test_the_cli_lands_slack_with_no_authorization_output(
     live_emulator: LiveEmulator, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("SLACK_SOURCE_TOKEN", "xoxp-emu-ada")
-    index = tmp_path / "landed.jsonl"
     result = CliRunner().invoke(
         main,
         [
@@ -498,16 +497,18 @@ def test_the_cli_lands_slack_with_no_authorization_output(
             str(tmp_path / "lake"),
             "--installation",
             SLACK_INSTALLATION,
-            "--index",
-            str(index),
         ],
     )
     assert result.exit_code == 0, result.output
-    rows = [json.loads(line) for line in index.read_text().splitlines()]
+    rows = landed_records(
+        index_config(FileLake(tmp_path / "lake"), SLACK_INSTALLATION, "slack"),
+        installation=SLACK_INSTALLATION,
+        kit="slack",
+    )
     assert {"channel_members", "usergroups", "usergroup_members"} <= {
-        r["resource"] for r in rows
+        r.resource for r in rows
     }
-    assert sorted(p.name for p in tmp_path.iterdir()) == ["lake", "landed.jsonl"]
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["lake"]
 
 
 # --- run stamps, presets, subtypes, one doc per identity ----------------------------

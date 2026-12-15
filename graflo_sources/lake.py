@@ -1,18 +1,22 @@
 """The lake: immutable, addressable storage for landed records and unit texts.
 
 A key is written once. Writing the same bytes again is a no-op; writing
-different bytes under an existing key is refused.
+different bytes under an existing key is refused. Beside the keys, a lake
+hosts graph-tables stores (:meth:`Lake.tables_root`), such as the index of
+what each run landed.
 """
 
 from __future__ import annotations
 
 import os
+import shutil
 import tempfile
+import weakref
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 if TYPE_CHECKING:
-    from graflo.connections.sources import S3ConnConfig
+    from graflo.connections.sources import FilesConnConfig, S3ConnConfig
 
 
 class LakeConflictError(RuntimeError):
@@ -41,6 +45,13 @@ class Lake(Protocol):
 
     def exists(self, key: str) -> bool:
         """Whether *key* holds a payload."""
+        ...
+
+    def tables_root(self, path: str) -> str | Path | FilesConnConfig:
+        """Where the graph-tables store at *path* in this lake lives.
+
+        *path* is a key prefix the lake's records do not use.
+        """
         ...
 
 
@@ -95,12 +106,21 @@ class FileLake:
         """Whether *key* holds a payload."""
         return self._path(key).is_file()
 
+    def tables_root(self, path: str) -> Path:
+        """The directory under the lake's root; see :class:`Lake`."""
+        return self._path(path).absolute()
+
 
 class MemoryLake:
-    """A lake in a dict, for tests and dry runs."""
+    """A lake in a dict, for tests and dry runs.
+
+    Its graph-tables stores live in a temporary directory of its own, removed
+    with the lake.
+    """
 
     def __init__(self) -> None:
         self.objects: dict[str, bytes] = {}
+        self._tables: Path | None = None
 
     def put(self, key: str, data: bytes) -> str:
         """Store *data* under *key* once; see :class:`Lake`."""
@@ -118,6 +138,13 @@ class MemoryLake:
     def exists(self, key: str) -> bool:
         """Whether *key* holds a payload."""
         return key in self.objects
+
+    def tables_root(self, path: str) -> Path:
+        """A directory of the lake's own; see :class:`Lake`."""
+        if self._tables is None:
+            self._tables = Path(tempfile.mkdtemp(prefix="memory-lake-"))
+            weakref.finalize(self, shutil.rmtree, self._tables, True)
+        return self._tables.joinpath(*_check_key(path).parts)
 
 
 class LakeAccessError(RuntimeError):
@@ -154,13 +181,21 @@ class S3Lake:
             ``lake/x`` at ``lakes/acme/lake/x``.
     """
 
-    def __init__(self, client: Any, bucket: str, prefix: str = "") -> None:
+    def __init__(
+        self,
+        client: Any,
+        bucket: str,
+        prefix: str = "",
+        *,
+        config: S3ConnConfig | None = None,
+    ) -> None:
         if not bucket:
             raise ValueError("an S3 lake needs a bucket")
         self.client = client
         self.bucket = bucket
         self.prefix = prefix.strip("/") + "/" if prefix.strip("/") else ""
         self.conditional = True
+        self.config = config
 
     @classmethod
     def from_config(
@@ -181,6 +216,27 @@ class S3Lake:
             boto3_s3_client(config),
             bucket or config.bucket or "",
             prefix,
+            config=config,
+        )
+
+    def tables_root(self, path: str) -> FilesConnConfig:
+        """The ``s3://`` root under the lake's prefix, with its endpoint and keys.
+
+        A lake built on a bare client gives no endpoint or keys: the store
+        then reads boto3's own.
+        """
+        from graflo.connections.sources import FilesConnConfig
+
+        root = f"s3://{self.bucket}/{self._object(path)}"
+        config = self.config
+        if config is None:
+            return FilesConnConfig(root=root)
+        return FilesConnConfig(
+            root=root,
+            endpoint_url=config.endpoint_url,
+            region=config.region,
+            access_key_id=config.aws_access_key_id,
+            secret_access_key=config.aws_secret_access_key,
         )
 
     def _object(self, key: str) -> str:

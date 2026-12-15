@@ -28,7 +28,19 @@ uv sync --group dev --extra emulator
    is read whole. Every landed record carries its run's start time, `run_at`, in the index (not in
    the lake); `landed_document(lake, landed)` is the record as a kit manifest casts it, plus
    `seen_at`, that time as ISO 8601 UTC.
-2. **Records.** `build_source_records()` reads the landed records back from the lake and emits one
+2. **Index.** Each run is cast, as it goes, into a graph-tables store at
+   `runs/<installation>/<kit>` beside the records (`graflo_sources.index`; `Lake.tables_root` says
+   where a lake keeps it). Its manifest (`index.manifest.yaml`) uses the provenance aspect's
+   types: an `Activity` of kind `land` per run, one of kind `read` per connector (`isPartOf` the
+   run, with the watermark it resumed from and the one it reached), and a `SourceRecord` per
+   landed record, keyed `<kit>:<resource>:<record id>`, holding its current version's lake key and
+   hash. `wasGeneratedBy` names the read that wrote that version; reading a record unchanged moves
+   only its `retrieved_at`. The run commits a version when it starts, one per connector read
+   whole and one when it ends, and holds the store meanwhile. `land(..., resume=<run id>)`
+   finishes a run that stopped part way: connectors it read whole are not read again, and their
+   records come from the index. `since_last()` gives each connector's newest whole read's mark;
+   `landed_records()` gives the record versions some runs wrote, or every current one.
+3. **Records.** `build_source_records()` reads the landed records back from the lake and emits one
    SourceRecord record per text unit declared in `texts.yaml`: `source_record_id`, `source_uri`
    (the provider permalink), `lake_key` and `lake_pointer`, `media_type`, `content_hash`,
    `retrieved_at`, `written_at`, `author_id`, `author_key`, `role`, `thread_id`, `container`, `subject`. The kit
@@ -43,7 +55,7 @@ uv sync --group dev --extra emulator
    whole-record unit, `Kit.content_resources`) its unit's container, each record of a resource
    whose record spec declares a `container` that one, read on the record alone
    (`Kit.contained_resources`), or `None` where it does not resolve.
-3. **Episodes.** `build_episodes()` reads each text from the lake, checks it against
+4. **Episodes.** `build_episodes()` reads each text from the lake, checks it against
    `content_hash`, and attaches up to `context_window` earlier units of the same thread and the same
    container. Episodes have SchemaCast's shape: `text, source_id, reference_time, metadata,
    context, known`; the container is in `metadata` as `container.<name>` keys. `known` lists the
@@ -63,14 +75,17 @@ stamp. A stamp is current only for a run that lands the container's resource wit
 export EXAMPLE_SOURCE_TOKEN=emu-ada
 graflo-sources-emulator --port 8790 &
 graflo-sources land --kit kits/example --base-url http://localhost:8790 \
-    --token-env EXAMPLE_SOURCE_TOKEN --lake ./lake --installation T-LARK01 --index landed.jsonl
-graflo-sources records --kit kits/example --lake ./lake --index landed.jsonl \
-    --base-url http://localhost:8790 --out records.jsonl
+    --token-env EXAMPLE_SOURCE_TOKEN --lake ./lake --installation T-LARK01
+graflo-sources records --kit kits/example --lake ./lake --installation T-LARK01 \
+    --run <run id> --base-url http://localhost:8790 --out records.jsonl
 graflo-sources episodes --lake ./lake --records records.jsonl --context-window 3
 ```
 
-`land` appends to the index and prints the new high-water marks; resume with
-`--since example_messages=<mark>`.
+`land` prints the run id and the new high-water marks. `--since last` resumes every connector
+from its newest whole read in the index (`--since example_messages=<mark>` names one), and
+`--resume <run id>` finishes a run that stopped part way. `runs` lists the indexed runs;
+`records --run <run id>` emits the units of the record versions that run wrote (repeat `--run`
+for several), `--all` those of every current version.
 
 ## `texts.yaml`
 
@@ -175,8 +190,8 @@ landed. A bot token fails on a public channel it is not in (`not_in_channel`). S
 graflo-sources-emulator --world test/worlds/access.yaml &
 export SLACK_SOURCE_TOKEN=xoxp-emu-ada
 graflo-sources land --kit kits/slack --base-url http://localhost:8790/slack/api \
-    --token-env SLACK_SOURCE_TOKEN --lake ./lake --installation T0ORCHARD --index landed.jsonl
-graflo-sources records --kit kits/slack --lake ./lake --index landed.jsonl \
+    --token-env SLACK_SOURCE_TOKEN --lake ./lake --installation T0ORCHARD
+graflo-sources records --kit kits/slack --lake ./lake --installation T0ORCHARD --all \
     --base-url http://localhost:8790/slack --out records.jsonl
 curl -H "Authorization: Bearer xoxp-emu-jon" -d channel=C0SUPPORT1 \
     -d text="The Oslo sync stopped again." http://localhost:8790/slack/api/chat.postMessage
@@ -222,8 +237,8 @@ issues --resource comments`.
 ```bash
 export JIRA_SOURCE_TOKEN=jira-emu-ada
 graflo-sources land --kit kits/jira --base-url http://localhost:8790/jira \
-    --token-env JIRA_SOURCE_TOKEN --lake ./lake --installation T0ORCHARD --index landed.jsonl
-graflo-sources records --kit kits/jira --lake ./lake --index landed.jsonl \
+    --token-env JIRA_SOURCE_TOKEN --lake ./lake --installation T0ORCHARD
+graflo-sources records --kit kits/jira --lake ./lake --installation T0ORCHARD --all \
     --base-url http://localhost:8790/jira --out records.jsonl
 ```
 
@@ -243,7 +258,8 @@ refused with `403` leaves the key unknown, not absent: the conditional put decid
 exists but cannot be read, or a refused put, raises `LakeAccessError`. A server that ignores
 `If-None-Match` is not detected. On the CLI, `--lake s3://BUCKET[/PREFIX]` reads `LAKE_S3_ENDPOINT_URL`,
 `LAKE_S3_REGION`, `LAKE_S3_ACCESS_KEY_ID` and `LAKE_S3_SECRET_ACCESS_KEY` (unset credentials fall
-back to boto3's `AWS_*`). `uv run pytest --run-s3` adds the live test, against SeaweedFS on
+back to boto3's `AWS_*`); the run index is a graph-tables store under the same prefix, with the
+same endpoint and keys. `uv run pytest --run-s3` adds the live test, against SeaweedFS on
 `localhost:8333` by default.
 
 ## The emulator
