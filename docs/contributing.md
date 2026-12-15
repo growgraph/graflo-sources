@@ -16,7 +16,7 @@ PyPI.
 ## Before a pull request
 
 ```bash title="Checks a pull request must pass"
-uv run pytest                      # --run-s3 adds the live S3 lake test
+uv run pytest -n auto              # one worker per core; --run-s3 adds the live S3 lake test
 uv run ty check graflo_sources test
 uv run pre-commit run --all-files
 ```

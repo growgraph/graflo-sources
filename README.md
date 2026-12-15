@@ -72,7 +72,7 @@ graflo_sources/emulator/  provider façades over one world file (extra `emulator
 
 ```bash
 uv sync --group dev --extra emulator   # GraFlo from ../graflo; add --no-sources for PyPI
-uv run pytest                          # --run-s3 adds the live S3 lake test
+uv run pytest -n auto                  # one worker per core; --run-s3 adds the live S3 lake test
 uv run ty check graflo_sources test
 ```
 

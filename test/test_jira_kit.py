@@ -5,6 +5,7 @@ episodes and Jira's native access data cast as graph elements."""
 from __future__ import annotations
 
 import json
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -26,7 +27,7 @@ from graflo_sources.lake import FileLake, MemoryLake
 from graflo_sources.lander import ApiConnection, LandResult, land, landed_document
 from graflo_sources.records import build_source_records, record_containers
 
-from .conftest import KITS
+from .conftest import KITS, Landing
 
 WORLDS = Path(__file__).resolve().parent / "worlds"
 
@@ -59,6 +60,21 @@ def jira_kit() -> Kit:
     return load_kit(KITS / "jira")
 
 
+@pytest.fixture(scope="module")
+def shared_ada() -> Iterator[Landing]:
+    """The access world landed once as Ada, for the tests that only read it."""
+    with serve(create_app(load_world(WORLDS / "access.yaml"))) as live:
+        lake = MemoryLake()
+        yield Landing(
+            live, _land(load_kit(KITS / "jira"), live, lake, "jira-emu-ada"), lake
+        )
+
+
+@pytest.fixture
+def ada(shared_ada: Landing) -> Landing:
+    return shared_ada.copy()
+
+
 def _land(
     kit: Kit, live: LiveEmulator, lake: MemoryLake, token: str, **kwargs: Any
 ) -> LandResult:
@@ -85,10 +101,8 @@ def test_the_jira_kit_checks_clean(jira_kit: Kit) -> None:
     assert jira_kit.provider == "jira"
 
 
-def test_a_site_admin_lands_issues_comments_roles_and_grants(
-    jira_kit: Kit, live_emulator: LiveEmulator
-) -> None:
-    result = _land(jira_kit, live_emulator, MemoryLake(), "jira-emu-ada")
+def test_a_site_admin_lands_issues_comments_roles_and_grants(ada: Landing) -> None:
+    result = ada.result
     assert _ids(result, "issues") == {SUP42, SUP47, SUP48, SUP49, SUP50, SEC7}
     assert _ids(result, "projects") == {SUP, SEC}
     assert len(_ids(result, "users")) == 8
@@ -225,11 +239,11 @@ def test_a_token_lands_only_the_projects_its_person_may_browse(
 
 
 def test_source_records_carry_sections_permalinks_containers_and_person_keys(
-    jira_kit: Kit, live_emulator: LiveEmulator
+    jira_kit: Kit, ada: Landing
 ) -> None:
-    lake = MemoryLake()
-    landed = _land(jira_kit, live_emulator, lake, "jira-emu-ada")
-    site = f"{live_emulator.base_url}/jira"
+    lake = ada.lake
+    landed = ada.result
+    site = f"{ada.live.base_url}/jira"
     result = build_source_records(landed.records, jira_kit.texts, lake, base_url=site)
     # restricted text is emitted, under its native container
     assert result.skipped == []
@@ -299,10 +313,10 @@ def test_source_records_carry_sections_permalinks_containers_and_person_keys(
 
 
 def test_records_and_issues_land_on_the_persons_agent(
-    jira_kit: Kit, live_emulator: LiveEmulator
+    jira_kit: Kit, ada: Landing
 ) -> None:
-    lake = MemoryLake()
-    landed = _land(jira_kit, live_emulator, lake, "jira-emu-ada")
+    lake = ada.lake
+    landed = ada.result
     model = jira_kit.manifest().require_ingestion_model()
     record = next(
         r
@@ -372,10 +386,10 @@ def test_records_and_issues_land_on_the_persons_agent(
 
 
 def test_every_record_is_about_its_issue_and_its_episode_knows_it(
-    jira_kit: Kit, live_emulator: LiveEmulator
+    jira_kit: Kit, ada: Landing
 ) -> None:
-    lake = MemoryLake()
-    landed = _land(jira_kit, live_emulator, lake, "jira-emu-ada")
+    lake = ada.lake
+    landed = ada.result
     records = build_source_records(landed.records, jira_kit.texts, lake).records
     model = jira_kit.manifest().require_ingestion_model()
     resource = model.fetch_resource("source_records")
@@ -494,10 +508,10 @@ def _written(docs: list[dict[str, Any]], identity: str) -> list[dict[str, Any]]:
 
 
 def test_jiras_access_data_is_cast_as_its_own_graph_elements(
-    jira_kit: Kit, live_emulator: LiveEmulator
+    jira_kit: Kit, ada: Landing
 ) -> None:
-    lake = MemoryLake()
-    result = _land(jira_kit, live_emulator, lake, "jira-emu-ada")
+    lake = ada.lake
+    result = ada.result
     cast = _cast(jira_kit, result, lake)
     accounts = {a["account_id"]: a for a in cast["JiraAccount"]}
     assert len(accounts) == len(cast["JiraAccount"]) == 8
@@ -586,10 +600,10 @@ def test_jiras_access_data_is_cast_as_its_own_graph_elements(
 
 
 def test_restricted_records_land_with_their_container_fields(
-    jira_kit: Kit, live_emulator: LiveEmulator
+    jira_kit: Kit, ada: Landing
 ) -> None:
-    lake = MemoryLake()
-    landed = _land(jira_kit, live_emulator, lake, "jira-emu-ada")
+    lake = ada.lake
+    landed = ada.result
     model = jira_kit.manifest().require_ingestion_model()
     record = next(
         r
@@ -772,10 +786,10 @@ STAMPED = {
 
 
 def test_every_access_edge_and_its_container_carry_the_runs_stamp(
-    jira_kit: Kit, live_emulator: LiveEmulator
+    jira_kit: Kit, ada: Landing
 ) -> None:
-    lake = MemoryLake()
-    result = _land(jira_kit, live_emulator, lake, "jira-emu-ada")
+    lake = ada.lake
+    result = ada.result
     cast = _cast(jira_kit, result, lake)
     stamp = "2026-10-16T09:00:00.000000Z"
     for kind in STAMPED:
@@ -799,10 +813,10 @@ def test_every_access_edge_and_its_container_carry_the_runs_stamp(
 
 
 def test_native_access_types_are_cast_once_per_identity_and_never_as_stubs(
-    jira_kit: Kit, live_emulator: LiveEmulator
+    jira_kit: Kit, ada: Landing
 ) -> None:
-    lake = MemoryLake()
-    cast = _cast(jira_kit, _land(jira_kit, live_emulator, lake, "jira-emu-ada"), lake)
+    lake = ada.lake
+    cast = _cast(jira_kit, ada.result, lake)
     for kind, identity in NATIVE.items():
         ids = [d[identity] for d in cast[kind]]
         assert len(ids) == len(set(ids)), kind
@@ -837,12 +851,12 @@ def test_a_moved_or_re_levelled_issue_re_lands_with_its_new_container(
 
 
 def test_each_issue_comment_and_project_record_has_its_container(
-    jira_kit: Kit, live_emulator: LiveEmulator
+    jira_kit: Kit, ada: Landing
 ) -> None:
     assert jira_kit.content_resources == {"issues", "comments"}
     assert jira_kit.contained_resources == {"issues", "comments", "projects"}
-    lake = MemoryLake()
-    landed = _land(jira_kit, live_emulator, lake, "jira-emu-ada")
+    lake = ada.lake
+    landed = ada.result
     containers = record_containers(jira_kit, landed.records, lake)
 
     assert set(containers) == {

@@ -5,6 +5,7 @@ records, episodes and Slack's native access data cast as graph elements."""
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -25,7 +26,7 @@ from graflo_sources.emulator.testing import live_emulator as serve
 from graflo_sources.emulator.world import World, load_world
 from graflo_sources.episodes import build_episodes
 from graflo_sources.index import index_config, landed_records
-from graflo_sources.kit import Kit, check_kit
+from graflo_sources.kit import Kit, check_kit, load_kit
 from graflo_sources.lake import FileLake, MemoryLake
 from graflo_sources.lander import (
     ApiConnection,
@@ -38,7 +39,7 @@ from graflo_sources.lander import (
 )
 from graflo_sources.records import build_source_records, record_containers
 
-from .conftest import KITS, SLACK_INSTALLATION
+from .conftest import KITS, SLACK_INSTALLATION, Landing
 
 WORLDS = Path(__file__).resolve().parent / "worlds"
 
@@ -53,6 +54,21 @@ ANNS = {GENERAL, SUPPORT, INCIDENT, RELEASES, ESCALATIONS, EXTERNAL, LEGACY, GRO
 @pytest.fixture
 def emulator_world() -> World:
     return load_world(WORLDS / "access.yaml")
+
+
+@pytest.fixture(scope="module")
+def shared_ada() -> Iterator[Landing]:
+    """The access world landed once as Ada, for the tests that only read it."""
+    with serve(create_app(load_world(WORLDS / "access.yaml"))) as live:
+        lake = MemoryLake()
+        yield Landing(
+            live, _land(load_kit(KITS / "slack"), live, lake, "xoxp-emu-ada"), lake
+        )
+
+
+@pytest.fixture
+def ada(shared_ada: Landing) -> Landing:
+    return shared_ada.copy()
 
 
 def _land(
@@ -94,22 +110,19 @@ def test_the_slack_kit_checks_clean(slack_kit: Kit) -> None:
     assert check_kit(slack_kit) == []
 
 
-def test_both_channels_land_through_the_parent_chain(
-    slack_kit: Kit, live_emulator: LiveEmulator
-) -> None:
-    lake = MemoryLake()
-    result = _land(slack_kit, live_emulator, lake, "xoxp-emu-ada")
+def test_both_channels_land_through_the_parent_chain(ada: Landing) -> None:
+    result = ada.result
     assert _ids(result, "channels") == ANNS
     assert len(_ids(result, "users")) == 9
     assert f"{INCIDENT}:{RAJ}" in _ids(result, "channel_members")
     history = _ids(result, "history")
     replies = _ids(result, "replies")
-    s1, i1 = _ts(live_emulator, "S1"), _ts(live_emulator, "I1")
+    s1, i1 = _ts(ada.live, "S1"), _ts(ada.live, "I1")
     assert f"{SUPPORT}:{s1}" in history and f"{INCIDENT}:{i1}" in history
     # history holds top-level messages; replies hold each thread, parent first
-    assert f"{SUPPORT}:{_ts(live_emulator, 'S4')}" not in history
-    assert f"{SUPPORT}:{_ts(live_emulator, 'S4')}" in replies
-    assert f"{INCIDENT}:{_ts(live_emulator, 'I3')}" in replies
+    assert f"{SUPPORT}:{_ts(ada.live, 'S4')}" not in history
+    assert f"{SUPPORT}:{_ts(ada.live, 'S4')}" in replies
+    assert f"{INCIDENT}:{_ts(ada.live, 'I3')}" in replies
     # #support 5 and a reply also sent to it, #incident-sync 2 and a join and a
     # leave, the others 6 and a conversion and an archiving
     assert len(history) == 6 + 4 + 6 + 2 and len(replies) == 4 + 3 + 3
@@ -226,11 +239,11 @@ def test_a_channel_the_token_cannot_see_is_channel_not_found(
 
 
 def test_source_records_carry_permalinks_containers_threads_and_person_keys(
-    slack_kit: Kit, live_emulator: LiveEmulator
+    slack_kit: Kit, ada: Landing
 ) -> None:
-    lake = MemoryLake()
-    landed = _land(slack_kit, live_emulator, lake, "xoxp-emu-ada")
-    workspace = f"{live_emulator.base_url}/slack"
+    lake = ada.lake
+    landed = ada.result
+    workspace = f"{ada.live.base_url}/slack"
     result = build_source_records(
         landed.records, slack_kit.texts, lake, base_url=workspace
     )
@@ -247,9 +260,9 @@ def test_source_records_carry_permalinks_containers_threads_and_person_keys(
     records = {r.source_record_id: r for r in result.records}
     # a thread's parent is a history unit only; a broadcast reply is one unit
     assert len(records) == 14 + 6 == len(result.records)
-    broadcast = records[f"slack:{SUPPORT}:{_ts(live_emulator, 'S10')}"]
-    assert broadcast.thread_id == f"slack:{SUPPORT}:{_ts(live_emulator, 'S5')}"
-    s1, s4 = _ts(live_emulator, "S1"), _ts(live_emulator, "S4")
+    broadcast = records[f"slack:{SUPPORT}:{_ts(ada.live, 'S10')}"]
+    assert broadcast.thread_id == f"slack:{SUPPORT}:{_ts(ada.live, 'S5')}"
+    s1, s4 = _ts(ada.live, "S1"), _ts(ada.live, "S4")
     reply = records[f"slack:{SUPPORT}:{s4}"]
     assert reply.thread_id == f"slack:{SUPPORT}:{s1}"
     assert reply.author_id == RAJ
@@ -260,9 +273,9 @@ def test_source_records_carry_permalinks_containers_threads_and_person_keys(
         f"{workspace}/archives/{SUPPORT}/p{s4.replace('.', '')}"
         f"?thread_ts={s1}&cid={SUPPORT}"
     )
-    s5 = records[f"slack:{SUPPORT}:{_ts(live_emulator, 'S8')}"]
+    s5 = records[f"slack:{SUPPORT}:{_ts(ada.live, 'S8')}"]
     assert s5.thread_id == s5.source_record_id  # no replies: its own thread
-    private = records[f"slack:{INCIDENT}:{_ts(live_emulator, 'I4')}"]
+    private = records[f"slack:{INCIDENT}:{_ts(ada.live, 'I4')}"]
     assert private.container == {"channel_id": INCIDENT}
     assert {r.container["channel_id"] for r in records.values()} == ANNS - {GENERAL}
     legacy = next(r for r in records.values() if r.container["channel_id"] == LEGACY)
@@ -285,10 +298,10 @@ def test_source_records_carry_permalinks_containers_threads_and_person_keys(
 
 
 def test_source_records_land_through_the_push_resource_on_the_persons_agent(
-    slack_kit: Kit, live_emulator: LiveEmulator
+    slack_kit: Kit, ada: Landing
 ) -> None:
-    lake = MemoryLake()
-    landed = _land(slack_kit, live_emulator, lake, "xoxp-emu-ada")
+    lake = ada.lake
+    landed = ada.result
     record = next(
         r
         for r in build_source_records(landed.records, slack_kit.texts, lake).records
@@ -322,10 +335,10 @@ def test_source_records_land_through_the_push_resource_on_the_persons_agent(
 
 
 def test_every_message_is_posted_in_its_conversation_and_its_episode_knows_it(
-    slack_kit: Kit, live_emulator: LiveEmulator
+    slack_kit: Kit, ada: Landing
 ) -> None:
-    lake = MemoryLake()
-    landed = _land(slack_kit, live_emulator, lake, "xoxp-emu-ada")
+    lake = ada.lake
+    landed = ada.result
     records = build_source_records(landed.records, slack_kit.texts, lake).records
     model = slack_kit.manifest().require_ingestion_model()
     resource = model.fetch_resource("source_records")
@@ -366,22 +379,22 @@ def test_every_message_is_posted_in_its_conversation_and_its_episode_knows_it(
 
 
 def test_episodes_carry_the_threads_earlier_messages(
-    slack_kit: Kit, live_emulator: LiveEmulator
+    slack_kit: Kit, ada: Landing
 ) -> None:
-    lake = MemoryLake()
-    landed = _land(slack_kit, live_emulator, lake, "xoxp-emu-ada")
+    lake = ada.lake
+    landed = ada.result
     records = build_source_records(landed.records, slack_kit.texts, lake).records
     episodes = {e.source_id: e for e in build_episodes(records, lake, context_window=5)}
-    s4 = episodes[f"slack:{SUPPORT}:{_ts(live_emulator, 'S4')}"]
+    s4 = episodes[f"slack:{SUPPORT}:{_ts(ada.live, 'S4')}"]
     assert s4.text.startswith("Correction: the sync worker runs build 3.0")
     assert [c.source_id for c in s4.context] == [
-        f"slack:{SUPPORT}:{_ts(live_emulator, m)}" for m in ("S1", "S2", "S3")
+        f"slack:{SUPPORT}:{_ts(ada.live, m)}" for m in ("S1", "S2", "S3")
     ]
     assert s4.reference_time == "2026-10-14T10:00:00.000000Z"
     assert s4.metadata["author_key"] == "raj.iyer@orchard-labs.example"
-    ambiguous = episodes[f"slack:{SUPPORT}:{_ts(live_emulator, 'S8')}"]
+    ambiguous = episodes[f"slack:{SUPPORT}:{_ts(ada.live, 'S8')}"]
     assert ambiguous.context == []
-    edited = episodes[f"slack:{SUPPORT}:{_ts(live_emulator, 'S9')}"]
+    edited = episodes[f"slack:{SUPPORT}:{_ts(ada.live, 'S9')}"]
     assert edited.text.endswith("linking the two.")
 
 
@@ -399,10 +412,10 @@ def _cast(kit: Kit, result: LandResult, lake: MemoryLake) -> dict[Any, list[Any]
 
 
 def test_slacks_access_data_is_cast_as_its_own_graph_elements(
-    slack_kit: Kit, live_emulator: LiveEmulator
+    slack_kit: Kit, ada: Landing
 ) -> None:
-    lake = MemoryLake()
-    result = _land(slack_kit, live_emulator, lake, "xoxp-emu-ada")
+    lake = ada.lake
+    result = ada.result
     cast = _cast(slack_kit, result, lake)
     accounts = {a["slack_id"]: a for a in cast["SlackAccount"]}
     assert len(accounts) == len(cast["SlackAccount"]) == 9  # one doc per account
@@ -643,10 +656,10 @@ def test_only_slacks_system_subtypes_are_skipped(slack_kit: Kit) -> None:
 
 
 def test_native_access_types_are_cast_once_per_identity_and_never_as_stubs(
-    slack_kit: Kit, live_emulator: LiveEmulator
+    slack_kit: Kit, ada: Landing
 ) -> None:
-    lake = MemoryLake()
-    cast = _cast(slack_kit, _land(slack_kit, live_emulator, lake, "xoxp-emu-ada"), lake)
+    lake = ada.lake
+    cast = _cast(slack_kit, ada.result, lake)
     for kind, identity in FLAGS_AND_STAMPS.items():
         ids = [d[identity] for d in cast[kind]]
         assert len(ids) == len(set(ids)), kind
@@ -654,11 +667,11 @@ def test_native_access_types_are_cast_once_per_identity_and_never_as_stubs(
 
 
 def test_each_message_and_reply_record_has_its_conversation_as_container(
-    slack_kit: Kit, live_emulator: LiveEmulator
+    slack_kit: Kit, ada: Landing
 ) -> None:
     assert slack_kit.content_resources == {"history", "replies"}
-    lake = MemoryLake()
-    landed = _land(slack_kit, live_emulator, lake, "xoxp-emu-ada")
+    lake = ada.lake
+    landed = ada.result
 
     containers = record_containers(slack_kit, landed.records, lake)
     containers = {
@@ -677,7 +690,7 @@ def test_each_message_and_reply_record_has_its_conversation_as_container(
 
 
 def test_each_conversation_and_membership_record_is_in_its_conversation(
-    slack_kit: Kit, live_emulator: LiveEmulator
+    slack_kit: Kit, ada: Landing
 ) -> None:
     assert slack_kit.contained_resources == {
         "history",
@@ -685,8 +698,8 @@ def test_each_conversation_and_membership_record_is_in_its_conversation(
         "channels",
         "channel_members",
     }
-    lake = MemoryLake()
-    landed = _land(slack_kit, live_emulator, lake, "xoxp-emu-ada")
+    lake = ada.lake
+    landed = ada.result
 
     containers = record_containers(slack_kit, landed.records, lake)
 

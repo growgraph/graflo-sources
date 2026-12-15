@@ -19,7 +19,8 @@ jobs:
         strategy:
             fail-fast: false
             matrix:
-                python-version: ['3.12', '3.13']
+                # PRs run the newest Python; main and manual runs run every supported one.
+                python-version: ${{ github.event_name == 'pull_request' && fromJSON('["3.13"]') || fromJSON('["3.12", "3.13"]') }}
         steps:
         -   uses: actions/checkout@v7
         -   name: Install uv
@@ -31,4 +32,4 @@ jobs:
         -   name: Install dependencies
             run: uv sync --no-sources --group dev --extra emulator
         -   name: Run tests
-            run: uv run --no-sources pytest
+            run: uv run --no-sources pytest -n auto
