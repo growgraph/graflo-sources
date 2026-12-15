@@ -6,4 +6,6 @@ Import the submodules: :mod:`graflo_sources.lander`, :mod:`graflo_sources.record
 The emulator is :mod:`graflo_sources.emulator` (``emulator`` extra).
 """
 
-__version__ = "0.1.0"
+from importlib.metadata import version
+
+__version__ = version("graflo-sources")

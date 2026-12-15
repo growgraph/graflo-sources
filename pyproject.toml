@@ -4,10 +4,18 @@ requires = ["hatchling"]
 
 [dependency-groups]
 dev = [
+  "graflo[s3]>=1.32.1,<2",
   "httpx>=0.28.0,<1",
   "pre-commit>=4.6.2",
   "pytest>=9.0.2",
   "ty>=0.0.86"
+]
+docs = [
+  "mkdocs-gen-files>=0.5.0",
+  "mkdocs-literate-nav>=0.6.2",
+  "mkdocs-material>=9.6.14",
+  "mkdocstrings[python]>=0.29.1",
+  "properdocs>=1.6.7"
 ]
 
 [project]
@@ -22,7 +30,7 @@ classifiers = [
 ]
 dependencies = [
   "click>=8.2.0,<9",
-  "graflo[all,bulk]>=1.32.0,<2",
+  "graflo[bulk]>=1.32.1,<2",
   "pydantic>=2.12.5",
   "pyyaml>=6.0"
 ]
@@ -32,7 +40,7 @@ license = "Apache-2.0"
 name = "graflo-sources"
 readme = "README.md"
 requires-python = ">=3.12"
-version = "0.1.3"
+version = "0.2.0"
 
 [project.optional-dependencies]
 # `graflo-sources-emulator` and the pytest fixtures.
@@ -42,12 +50,16 @@ emulator = [
   "httpx2>=2.13.1,<3",
   "uvicorn>=0.30.0,<1"
 ]
+# `S3Lake` and `--lake s3://…`.
+s3 = ["graflo[s3]>=1.32.1,<2"]
 
 [project.scripts]
 graflo-sources = "graflo_sources.cli:main"
 graflo-sources-emulator = "graflo_sources.emulator.cli:main"
 
 [project.urls]
+Documentation = "https://growgraph.github.io/graflo-sources"
+Homepage = "https://growgraph.dev"
 Issues = "https://github.com/growgraph/graflo-sources/issues"
 Repository = "https://github.com/growgraph/graflo-sources"
 

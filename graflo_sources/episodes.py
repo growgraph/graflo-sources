@@ -1,4 +1,4 @@
-"""Episodes: SourceRecord records plus lake reads, in SchemaCast's episode shape.
+"""Episodes: SourceRecord records plus lake reads, ready for text extraction.
 
 An episode is ``text, source_id, reference_time, metadata, context, known``;
 context holds up to ``context_window`` earlier units of the same thread, oldest

@@ -173,6 +173,8 @@ class S3Lake:
     one new key are not told apart. A server that ignores ``If-None-Match``
     is not detected: it is as safe as its read before the put.
 
+    :meth:`from_config` needs boto3: install ``graflo-sources[s3]``.
+
     Args:
         client: A boto3 S3 client (or one with its ``put_object``,
             ``get_object`` and ``head_object``).

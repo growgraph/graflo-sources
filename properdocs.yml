@@ -1,0 +1,123 @@
+site_name: graflo-sources
+site_description: Provider kits for GraFlo - land SaaS records in a lake, emit source records and episodes, and test it all against an emulator
+site_url: https://growgraph.github.io/graflo-sources
+repo_url: https://github.com/growgraph/graflo-sources
+repo_name: growgraph/graflo-sources
+copyright: Copyright &copy; 2026 <a href="https://growgraph.dev">GrowGraph</a>
+edit_uri: edit/main/docs/
+theme:
+    name: material
+    # Colours are set in docs/stylesheets/extra.css.
+    palette:
+    -   media: '(prefers-color-scheme: light)'
+        scheme: default
+        primary: custom
+        accent: custom
+        toggle:
+            icon: material/toggle-switch-off-outline
+            name: Switch to dark mode
+    -   media: '(prefers-color-scheme: dark)'
+        scheme: slate
+        primary: custom
+        accent: custom
+        toggle:
+            icon: material/toggle-switch
+            name: Switch to light mode
+    font:
+        text: Source Sans 3
+        code: JetBrains Mono
+    # The mark on its white disc: its blue hub is too faint on the ink header alone.
+    logo: assets/logo.svg
+    icon:
+        repo: fontawesome/brands/github
+    favicon: assets/favicon.svg
+    features:
+    -   navigation.tabs
+    -   navigation.tabs.sticky
+    -   navigation.top
+    -   navigation.footer
+    -   toc.follow
+    -   content.code.copy
+    -   content.action.edit
+    -   search.highlight
+    -   search.suggest
+extra_css:
+-   https://fonts.googleapis.com/css2?family=Montserrat:wght@600;700&display=swap
+-   stylesheets/extra.css
+exclude_docs: |
+    _build/
+plugins:
+# Underscores are separators, so a name such as `land_document` is indexed as its
+# words as well as whole.
+-   search:
+        separator: '[\s\-,:!=\[\]()"`/]+|\.(?!\d)|&[lg]t;|_'
+-   gen-files:
+        scripts:
+        -   docs/_build/gen_pages.py
+-   literate-nav
+-   mkdocstrings:
+        default_handler: python
+        handlers:
+            python:
+                options:
+                    show_root_full_path: true
+                    show_source: true
+                    show_root_toc_entry: false
+                    docstring_style: google
+                    show_category_heading: true
+                    show_if_no_docstring: false
+                    members_order: source
+validation:
+    omitted_files: warn
+    absolute_links: warn
+    unrecognized_links: warn
+    anchors: warn
+nav:
+-   Home: index.md
+-   Getting started:
+    -   Why graflo-sources: getting_started/why.md
+    -   Installation: getting_started/installation.md
+    -   Quick start: getting_started/quickstart.md
+-   Sources:
+    -   Overview: sources/index.md
+    -   Slack: sources/slack.md
+    -   Jira Cloud: sources/jira.md
+    -   Markdown documents: sources/documents.md
+    -   Example: sources/example.md
+    -   Writing a kit: sources/writing_a_kit.md
+-   Guides:
+    -   Overview: guides/index.md
+    -   The pipeline: guides/pipeline.md
+    -   Text units: guides/texts.md
+    -   The S3 lake: guides/s3_lake.md
+    -   The emulator: guides/emulator.md
+-   Reference:
+    -   Overview: reference/index.md
+    -   Python API: reference/python/
+-   Contributing: contributing.md
+markdown_extensions:
+-   pymdownx.highlight:
+        anchor_linenums: true
+        line_spans: __span
+        pygments_lang_class: true
+-   pymdownx.inlinehilite
+-   pymdownx.snippets:
+        check_paths: true
+-   pymdownx.superfences
+-   attr_list
+-   md_in_html
+-   admonition
+-   footnotes
+-   def_list
+-   pymdownx.details
+-   pymdownx.tabbed:
+        alternate_style: true
+-   pymdownx.emoji:
+        emoji_index: !!python/name:material.extensions.emoji.twemoji
+        emoji_generator: !!python/name:material.extensions.emoji.to_svg
+-   pymdownx.keys
+-   pymdownx.magiclink
+-   pymdownx.betterem
+-   pymdownx.smartsymbols
+-   toc:
+        permalink: true

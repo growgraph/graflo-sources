@@ -64,6 +64,30 @@ class PackInfo(BaseModel):
     manifests: list[ManifestEntry] = Field(min_length=1)
     sources: list[SourceEntry] = Field(default_factory=list)
     connections: str | None = None
+    title: str | None = None
+    description: str | None = None
+
+
+class KitSummary(BaseModel):
+    """A kit as ``graflo-sources kits`` lists it.
+
+    Attributes:
+        name: Its pack id.
+        title: Its ``pack.yaml`` title, if any.
+        description: Its ``pack.yaml`` description, if any.
+        version: Its pack version.
+        provider: The prefix of its unit ids.
+        units: The names of its text units, in ``texts.yaml`` order.
+        path: The kit directory, absolute: the value for ``--kit``.
+    """
+
+    name: str
+    title: str | None
+    description: str | None
+    version: str
+    provider: str
+    units: list[str]
+    path: str
 
 
 class Kit(BaseModel):
@@ -107,6 +131,18 @@ class Kit(BaseModel):
     def contained_resources(self) -> frozenset[str]:
         """See :attr:`TextsConfig.contained_resources`."""
         return self.texts.contained_resources
+
+    def summary(self) -> KitSummary:
+        """The kit as ``graflo-sources kits`` lists it."""
+        return KitSummary(
+            name=self.name,
+            title=self.pack.title,
+            description=self.pack.description,
+            version=self.pack.version,
+            provider=self.provider,
+            units=[unit.name for unit in self.texts.units],
+            path=str(self.root.resolve()),
+        )
 
     def manifest(self, key: str | None = None) -> GraphManifest:
         """The initialized manifest *key*; the first listed one by default.
@@ -162,6 +198,48 @@ def load_kit(root: str | Path) -> Kit:
     if not texts_path.is_file():
         raise KitError(f"no {TEXTS_FILE} in {root}")
     return Kit(root=root, pack=pack, manifests=manifests, texts=load_texts(texts_path))
+
+
+def _shipped_dirs() -> dict[str, Path]:
+    """Each shipped kit's directory, by name, sorted.
+
+    A shipped kit is a directory of :func:`kits_root` that holds a ``pack.yaml``.
+    """
+    return {
+        path.name: path
+        for path in sorted(kits_root().iterdir())
+        if (path / "pack.yaml").is_file()
+    }
+
+
+def shipped_kits() -> list[Kit]:
+    """Every kit the package ships, sorted by name.
+
+    Raises:
+        KitError: A shipped kit cannot be read.
+    """
+    return [load_kit(path) for path in _shipped_dirs().values()]
+
+
+def resolve_kit(value: str | Path) -> Path:
+    """The kit directory *value* names: a directory, or else a shipped kit's name.
+
+    An existing directory wins over a shipped kit of the same name; only a bare
+    name (no path separator) is looked up among the shipped kits.
+
+    Raises:
+        KitError: *value* is neither a directory nor a shipped kit's name.
+    """
+    path = Path(value)
+    if path.is_dir():
+        return path
+    shipped = _shipped_dirs()
+    if path.name == str(value) and str(value) in shipped:
+        return shipped[str(value)]
+    raise KitError(
+        f"{str(value)!r} is neither a kit directory nor a shipped kit "
+        f"({', '.join(shipped)})"
+    )
 
 
 def _secret_keys(value: Any, where: str) -> list[str]:

@@ -2,20 +2,23 @@
 
 ::
 
-    graflo-sources land --kit kits/example --base-url http://localhost:8790 \\
+    graflo-sources kits
+    graflo-sources land --kit example --base-url http://localhost:8790 \\
         --token-env EXAMPLE_SOURCE_TOKEN --lake ./lake --installation T-LARK01 \\
         [--since last | --since MARK | --since CONNECTOR=MARK ...] [--resume RUN]
-    graflo-sources runs --kit kits/example --lake ./lake --installation T-LARK01
-    graflo-sources records --kit kits/example --lake ./lake --installation T-LARK01 \\
+    graflo-sources runs --kit example --lake ./lake --installation T-LARK01
+    graflo-sources records --kit example --lake ./lake --installation T-LARK01 \\
         (--run RUN ... | --all) --base-url http://localhost:8790 --out records.jsonl
     graflo-sources episodes --lake ./lake --records records.jsonl \\
         --context-window 3 --out episodes.jsonl
 
-``land`` indexes the run in the lake (:mod:`graflo_sources.index`) and prints
-its id and high-water marks; ``--since last`` resumes every connector from the
-mark its newest whole read reached, and ``--resume`` finishes a run that
-stopped part way. ``records --run`` reads the record versions those runs
-wrote; ``--all`` reads the current version of every record.
+``kits`` lists the kits the package ships, one JSON line each; ``--kit`` takes
+a shipped kit's name or any kit directory. ``land`` indexes the run in the lake
+(:mod:`graflo_sources.index`) and prints its id and high-water marks;
+``--since last`` resumes every connector from the mark its newest whole read
+reached, and ``--resume`` finishes a run that stopped part way.
+``records --run`` reads the record versions those runs wrote; ``--all`` reads
+the current version of every record.
 
 ``--lake`` is a directory, or ``s3://<bucket>[/<prefix>]`` for an S3 lake; see
 :data:`LAKE_HELP` for its environment.
@@ -41,7 +44,7 @@ from .index import (
     list_runs,
     since_last,
 )
-from .kit import check_kit, load_kit
+from .kit import KitError, check_kit, load_kit, resolve_kit, shipped_kits
 from .lake import FileLake, Lake, S3Lake
 from .lander import ApiConnection, api_connectors, land
 from .records import SourceRecordRecord, build_source_records
@@ -72,7 +75,8 @@ S3_ENV = {
 LAKE_HELP = (
     "A directory, or s3://BUCKET[/PREFIX]. An S3 lake reads LAKE_S3_ENDPOINT_URL, "
     "LAKE_S3_REGION, LAKE_S3_ACCESS_KEY_ID and LAKE_S3_SECRET_ACCESS_KEY; unset "
-    "credentials fall back to boto3's own (AWS_*)."
+    "credentials fall back to boto3's own (AWS_*). It needs the s3 extra "
+    "(graflo-sources[s3])."
 )
 
 
@@ -126,18 +130,44 @@ def _since(
     return marks
 
 
+class KitParam(click.ParamType):
+    """``--kit``: a kit directory, or the name of a shipped kit."""
+
+    name = "kit"
+
+    def convert(
+        self, value: Any, param: click.Parameter | None, ctx: click.Context | None
+    ) -> Path:
+        if isinstance(value, Path):
+            return value
+        try:
+            return resolve_kit(value)
+        except KitError as exc:
+            self.fail(str(exc), param, ctx)
+
+
+kit_option = click.option(
+    "--kit",
+    "kit_dir",
+    required=True,
+    type=KitParam(),
+    help="A kit directory, or the name of a shipped kit (see `graflo-sources kits`).",
+)
+
+
 @click.group()
 def main() -> None:
     """Land provider records and turn their text units into episodes."""
 
 
+@main.command("kits")
+def kits_command() -> None:
+    """List the kits the package ships, one JSON line each; pass a name as --kit."""
+    _write_jsonl((kit.summary() for kit in shipped_kits()), sys.stdout)
+
+
 @main.command("check")
-@click.option(
-    "--kit",
-    "kit_dir",
-    required=True,
-    type=click.Path(exists=True, file_okay=False, path_type=Path),
-)
+@kit_option
 def check_command(kit_dir: Path) -> None:
     """Validate a kit; exit 1 on any problem."""
     problems = check_kit(load_kit(kit_dir))
@@ -147,12 +177,7 @@ def check_command(kit_dir: Path) -> None:
 
 
 @main.command("land")
-@click.option(
-    "--kit",
-    "kit_dir",
-    required=True,
-    type=click.Path(exists=True, file_okay=False, path_type=Path),
-)
+@kit_option
 @click.option("--base-url", required=True)
 @click.option(
     "--token-env", default=None, help="Environment variable holding the bearer token."
@@ -232,12 +257,7 @@ def land_command(
 
 
 @main.command("runs")
-@click.option(
-    "--kit",
-    "kit_dir",
-    required=True,
-    type=click.Path(exists=True, file_okay=False, path_type=Path),
-)
+@kit_option
 @click.option("--lake", "lake_url", required=True, help=LAKE_HELP)
 @click.option("--installation", required=True, help="Provider installation id.")
 def runs_command(kit_dir: Path, lake_url: str, installation: str) -> None:
@@ -248,12 +268,7 @@ def runs_command(kit_dir: Path, lake_url: str, installation: str) -> None:
 
 
 @main.command("records")
-@click.option(
-    "--kit",
-    "kit_dir",
-    required=True,
-    type=click.Path(exists=True, file_okay=False, path_type=Path),
-)
+@kit_option
 @click.option("--lake", "lake_url", required=True, help=LAKE_HELP)
 @click.option("--installation", required=True, help="Provider installation id.")
 @click.option(

@@ -7,19 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-15
+
+First release on PyPI.
+
 ### Changed
 
+- Depends on `graflo[bulk]` instead of `graflo[all,bulk]`: no database driver is installed.
+  `S3Lake` and `--lake s3://…` need the new `s3` extra (`graflo-sources[s3]`).
 - **Breaking:** `land()` indexes each run in the lake, as a graflo graph-tables store at
   `runs/<installation>/<kit>` (`graflo_sources.index`), and returns its `run_id`; the CLI's
   `--index` file is gone: `records` takes `--installation` and `--run RUN` or `--all`.
-  Requires `graflo[all,bulk]`.
 - **Breaking:** a lake implements `tables_root(path)`, where its graph-tables stores live.
-
 - **Breaking:** the Slack and Jira kits list a secondary identity's properties under `properties`,
-  not `fields`; graflo 1.32.0 is the floor (`graflo[all]>=1.32.0,<2`).
+  not `fields`.
+- Requires graflo 1.32.1 or newer: its provenance aspect has `Activity`, and one graph-tables run
+  may ingest several resources.
 
 ### Added
 
+- The `s3` extra.
+- `graflo-sources kits` lists the shipped kits, one JSON line each (`name`, `title`, `description`,
+  `version`, `provider`, `units`, `path`); `kit.shipped_kits()` returns them loaded, and
+  `Kit.summary()` gives the listed row.
+- `--kit` takes a shipped kit's name (`--kit slack`) as well as a kit directory; a directory wins
+  over a shipped kit of the same name. `kit.resolve_kit()` does the same in Python.
+- Documentation at <https://growgraph.github.io/graflo-sources>.
 - `land(..., resume=<run id>)` and `graflo-sources land --resume` finish a run that stopped part
   way, past the connectors it read whole; `land --since last` resumes from the index's marks.
 - `graflo-sources runs` lists a kit's indexed runs for an installation.
@@ -109,15 +122,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `build_source_records()` emits each unit once, as read last.
 - `S3Lake`: a `403` read is unknown, not absent; `409` is compared again; `LakeAccessError`.
 - Jira kit: an account or author without a visible email writes no `Agent` and no edge to one,
-  and is not reported as a keyless document (needs graflo 1.22.0).
+  and is not reported as a keyless document.
 - `texts.yaml`: a unit declares its `subject` (vertex type, key paths, label); records carry it,
   and episodes carry it as a `known` entity with role `subject`. The Slack and Jira kits write
   `SourceRecord -postedIn-> Channel` and `SourceRecord -about-> Issue`.
 
 ### Changed
 
-- Requires Python 3.12 or newer; depends on `graflo[all]`, since graflo ships its database
-  clients as extras.
-- Requires `graflo>=1.31.1`.
+- Requires Python 3.12 or newer.
 - The emulator ships no world: `load_world(path)`, `create_app(world)` and
   `graflo-sources-emulator --world PATH` take a world file; `--world-name` is removed.

@@ -132,6 +132,23 @@ def test_land_refuses_an_unset_token_variable(
     assert "NO_SUCH_TOKEN is not set" in result.output
 
 
+def test_kits_lists_every_shipped_kit_with_a_path_land_accepts() -> None:
+    result = CliRunner().invoke(main, ["kits"])
+    assert result.exit_code == 0, result.output
+    rows = [json.loads(line) for line in result.output.splitlines()]
+    by_name = {row["name"]: row for row in rows}
+    assert sorted(by_name) == ["document", "example", "jira", "slack"]
+    assert by_name["slack"]["units"] == ["message", "reply"]
+    assert by_name["jira"]["units"] == ["description", "comment"]
+    assert by_name["document"]["units"] == []
+    assert by_name["slack"]["title"] == "Slack kit"
+    for row in rows:
+        assert Path(row["path"]).is_absolute()
+        assert row["provider"] and row["version"]
+        listed = CliRunner().invoke(main, ["check", "--kit", row["path"]])
+        assert listed.exit_code == 0, listed.output
+
+
 def test_check_passes_the_example_kit() -> None:
     assert (
         CliRunner().invoke(main, ["check", "--kit", str(KITS / "example")]).exit_code
@@ -233,3 +250,11 @@ def test_land_takes_no_authorization_options(tmp_path: Path) -> None:
     for option in ("--authz", "--holds-by-email"):
         result = CliRunner().invoke(main, [*_land_args(tmp_path, "jira"), option])
         assert result.exit_code == 2 and "No such option" in result.output
+
+
+def test_kit_takes_a_shipped_kit_name(tmp_path: Path) -> None:
+    result = CliRunner().invoke(main, ["check", "--kit", "jira"])
+    assert result.exit_code == 0, result.output
+    refused = CliRunner().invoke(main, ["check", "--kit", "teams"])
+    assert refused.exit_code == 2
+    assert "document, example, jira, slack" in refused.output
