@@ -168,6 +168,13 @@ day, UTC) or a datetime with a UTC offset, written as `YYYY-MM-DDTHH:MM:SS.fffff
 `written_at` is `None` (unknown). The front-matter is never part of a section; a malformed one, or a
 date that does not parse, raises `DocumentError`.
 
+`land_document(lake, name, text, max_chars=...)` (`graflo_sources.upload`) lands an uploaded
+document: the file under `lake/upload/document/<name>/`, each section beside it, and one run in the
+index of installation `upload`, kit `document`. It returns the run id, whether the file was new, one
+`SectionRecord` per section and the sections' episodes. The document kit (`kits/document/`) has no
+API connector: compose it into a manifest, and its push resource `source_records` casts the section
+records as `SourceRecord`s.
+
 ## The Slack kit
 
 `kits/slack/` reads `users.list`, `conversations.list` (public and private channels, group DMs and

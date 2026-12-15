@@ -1,0 +1,4 @@
+# The document kit reads no API and declares no text units: an upload is landed
+# by graflo_sources.upload.land_document, one section per heading.
+version: "1"
+provider: doc

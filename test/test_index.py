@@ -65,7 +65,8 @@ def test_a_run_is_indexed_with_a_read_per_connector(
     assert {(r.resource, r.record_id, r.lake_key) for r in indexed} == {
         (r.resource, r.record_id, r.lake_key) for r in result.records
     }
-    assert Path(config.root).is_relative_to(tmp_path / "runs")
+    assert isinstance(config.root, Path)
+    assert config.root.is_relative_to(tmp_path / "runs")
 
 
 def test_a_record_read_again_unchanged_keeps_the_run_that_wrote_it(

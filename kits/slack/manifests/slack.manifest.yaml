@@ -100,6 +100,7 @@ schema:
                 -   {name: lake_key, type: STRING}
                 -   {name: lake_pointer, type: STRING}
                 -   {name: thread_id, type: STRING}
+                -   {name: section_index, type: INT}
                 -   {name: channel_id, type: STRING}
                 identity: [source_record_id]
         edge_config:
@@ -221,6 +222,7 @@ ingestion_model:
                 lake_key: lake_key
                 lake_pointer: lake_pointer
                 thread_id: thread_id
+                section_index: section_index
                 channel_id: container.channel_id
         -   vertex: Agent
             from: {agent_id: author_key, slack_id: author_id}

@@ -23,6 +23,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `land(..., resume=<run id>)` and `graflo-sources land --resume` finish a run that stopped part
   way, past the connectors it read whole; `land --since last` resumes from the index's marks.
 - `graflo-sources runs` lists a kit's indexed runs for an installation.
+- **Document kit** (`kits/document/`) and `graflo_sources.upload.land_document`: an uploaded
+  Markdown document landed section by section, indexed as one run, its sections cast as
+  `SourceRecord`s through the kit's push resource.
+- The Slack, Jira and example kits' `SourceRecord` declares `section_index`.
 
 - **Staleness window:** `texts.yaml` may state `staleness` (an ISO 8601 duration, `Kit.staleness`),
   how far the landed access data may lag the provider; the Slack and Jira kits state one day.

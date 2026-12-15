@@ -166,6 +166,7 @@ schema:
                 -   {name: lake_key, type: STRING}
                 -   {name: lake_pointer, type: STRING}
                 -   {name: thread_id, type: STRING}
+                -   {name: section_index, type: INT}
                 -   {name: project_id, type: STRING}
                 -   {name: security_level_id, type: STRING}
                 -   {name: visibility_type, type: STRING}
@@ -451,6 +452,7 @@ ingestion_model:
                 lake_key: lake_key
                 lake_pointer: lake_pointer
                 thread_id: thread_id
+                section_index: section_index
                 project_id: container.project_id
                 security_level_id: container.security_level_id
                 visibility_type: container.visibility_type

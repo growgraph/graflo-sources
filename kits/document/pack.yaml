@@ -1,0 +1,23 @@
+# The document kit: Markdown files uploaded by a person, not read from an API.
+# Compose it into a manifest to accept uploads: its push resource lands each
+# section as a SourceRecord.
+pack_format: "1.0"
+
+id: document
+title: Document kit (uploads)
+version: "0.1.0"
+description: >-
+    Uploaded Markdown documents, cut by headings. Each section lands in the lake
+    and becomes one SourceRecord, pushed through `source_records`.
+tags: [kit, document]
+
+manifests:
+-   key: document
+    path: manifests/document.manifest.yaml
+    version: "0.1.0"
+    label: Uploaded documents
+
+project:
+    name: document
+    description: Uploaded Markdown documents
+    include: [document]
