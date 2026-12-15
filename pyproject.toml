@@ -87,5 +87,10 @@ extend-immutable-calls = [
   "graflo_sources.emulator.facades.base.guarded"
 ]
 
+[tool.uv]
+# `uv publish` uploads dist/ to PyPI and skips files PyPI already holds.
+check-url = "https://pypi.org/simple/"
+publish-url = "https://upload.pypi.org/legacy/"
+
 [tool.uv.sources]
 graflo = { editable = true, path = "../graflo" }
