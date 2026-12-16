@@ -2,18 +2,18 @@
 
 Records are read by GraFlo's ``APIDataSource`` -- paging, retries, body
 errors, the watermark and one request per parent record are core's -- and
-written to the lake as canonical JSON under::
+written to the lake as canonical JSON, batch by batch, in segments under::
 
-    lake/<installation>/<kit>/<resource>/<record id>/<content hash>.json
+    lake/<installation>/<kit>/<resource>/<run id>/
 
-A record that has not changed lands on the key it already has, so a re-pull
-writes nothing; an edited record lands beside its earlier versions.
+A record whose hash the index already holds keeps the address it has, so a
+re-pull writes nothing; an edited record lands in this run's segments.
 
 Each run is indexed as it goes (:mod:`graflo_sources.index`): what each
 connector read, the watermark it reached and the record versions it wrote, cast
 into a graph-tables store beside the records. Every record of one run carries
-that run's time, ``run_at``, in the index, not in the lake. :func:`landed_document` hands a record to a kit manifest with it as
-``seen_at``: kits stamp membership edges and their containers with it, so an
+that run's time, ``run_at``, in the index, not in the lake.
+:func:`landed_document` hands a record to a kit manifest with it as ``seen_at``: kits stamp membership edges and their containers with it, so an
 edge a later run no longer lands keeps an older ``seen_at`` than its container.
 """
 
@@ -23,7 +23,7 @@ import hashlib
 import json
 from collections.abc import Callable, Iterable, Mapping
 from datetime import UTC, datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
 
 from graflo.architecture.contract.bindings import APIConnector, Bindings
@@ -31,14 +31,18 @@ from graflo.architecture.contract.manifest import GraphManifest
 from graflo.connections.provider import InMemoryConnectionProvider
 from graflo.connections.sources import ApiAuth, RestApiConnConfig
 from graflo.hq.registry_builder import RegistryBuilder
+from graflo.lake import Lake, SegmentWriter
 from pydantic import BaseModel, ConfigDict, Field
 
 from .kit import Kit
-from .lake import Lake
 from .paths import get_path
 
+if TYPE_CHECKING:
+    from .index import IndexRun
+
 LAKE_PREFIX = "lake"
-HASH_CHARS = 16
+#: The folder of a resource's rendered unit texts, beside its runs.
+UNITS = "units"
 #: The field :func:`landed_document` adds: the landing run's time, ISO 8601 UTC.
 SEEN_AT = "seen_at"
 SEEN_AT_FORMAT = "%Y-%m-%dT%H:%M:%S.%fZ"
@@ -76,13 +80,14 @@ class LandedRecord(BaseModel):
         resource: The resource its connector is bound to.
         connector: The connector that read it.
         record_id: Its id under the kit's ``records`` naming.
-        lake_key: Where it is in the lake.
+        lake_key: Its address in the lake, as :meth:`Lake.put_batch` returned
+            it; opaque.
         record_hash: SHA-256 of the landed bytes.
         retrieved_at: When it was read.
         run_at: When the run that read it started; the same for every record
             of one run.
-        written: Whether this run wrote the key; ``False`` when it was already there.
-        record: The record itself; not serialized.
+        written: Whether this run wrote this version; ``False`` when the lake
+            already held it.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -97,7 +102,6 @@ class LandedRecord(BaseModel):
     retrieved_at: datetime
     run_at: datetime
     written: bool
-    record: dict[str, Any] | None = Field(default=None, exclude=True)
 
 
 class LandResult(BaseModel):
@@ -120,7 +124,7 @@ class LandResult(BaseModel):
 
     @property
     def written(self) -> int:
-        """How many keys this run wrote."""
+        """How many record versions this run wrote."""
         return sum(1 for r in self.records if r.written)
 
 
@@ -151,16 +155,15 @@ def record_id(record: Mapping[str, Any], fields: Iterable[str]) -> str:
     return ":".join(parts)
 
 
-def lake_key(installation: str, kit: str, resource: str, rid: str, digest: str) -> str:
-    """The lake key of one version of a record."""
+def segment_prefix(installation: str, kit: str, resource: str, folder: str) -> str:
+    """The key prefix of a resource's segments in *folder*: a run id or :data:`UNITS`."""
     return "/".join(
         [
             LAKE_PREFIX,
             key_part(installation),
             key_part(kit),
             key_part(resource),
-            key_part(rid),
-            f"{digest[:HASH_CHARS]}.json",
+            key_part(folder),
         ]
     )
 
@@ -235,6 +238,8 @@ def land(
     The run holds the index store until it ends; it commits once at the
     start, once per connector read whole, and once at the end. An error
     leaves the committed part and names the run to resume in a note.
+    Records are landed batch by batch: a version the index already holds
+    keeps its address, a new one goes to this run's segments.
 
     A connector with a ``parent`` makes one request per parent record, and its
     rows carry the parent's fields. Its watermark applies to its own requests
@@ -249,7 +254,7 @@ def land(
         LandError: A record lacks its id fields, or *resume* names a run
             that ended or ran another kit manifest.
         UnknownRunError: The index has no run *resume*.
-        LakeConflictError: A key already holds different bytes.
+        LakeConflictError: A segment's key holds other bytes.
         APIBodyError: A body reported a failure (``ok: false``).
         requests.RequestException: A page failed after core's retries.
     """
@@ -326,22 +331,18 @@ def land(
                             )
                         }
                     )
-                naming = kit.texts.record_spec(resource).id
-                landed = [
-                    _land_one(
-                        lake,
-                        kit,
-                        installation,
-                        resource,
-                        name,
-                        naming,
-                        row,
-                        now(),
-                        run_at,
-                    )
-                    for batch in source.iter_batches()
-                    for row in batch
-                ]
+                landed = _land_connector(
+                    source.iter_batches(),
+                    lake,
+                    index,
+                    kit,
+                    installation,
+                    resource,
+                    name,
+                    run_id,
+                    run_at,
+                    now,
+                )
                 mark = _newer(since.get(name), source.high_water)
                 if source.high_water is not None and mark is not None:
                     result.high_water[name] = mark
@@ -381,41 +382,66 @@ def _newer(old: Any, new: Any) -> Any:
     return new if later else old
 
 
-def _land_one(
+def _land_connector(
+    batches: Iterable[list[dict[str, Any]]],
     lake: Lake,
+    index: IndexRun,
     kit: Kit,
     installation: str,
     resource: str,
     connector: str,
-    naming: list[str],
-    row: dict[str, Any],
-    retrieved_at: datetime,
+    run_id: str,
     run_at: datetime,
-) -> LandedRecord:
-    data = canonical_bytes(row)
-    digest = hashlib.sha256(data).hexdigest()
-    rid = record_id(row, naming)
-    key = lake_key(installation, kit.name, resource, rid, digest)
-    existed = lake.exists(key)
-    lake.put(key, data)
-    return LandedRecord(
-        installation=installation,
-        kit=kit.name,
-        resource=resource,
-        connector=connector,
-        record_id=rid,
-        lake_key=key,
-        record_hash=digest,
-        retrieved_at=retrieved_at,
-        run_at=run_at,
-        written=not existed,
-        record=row,
+    now: Callable[[], datetime],
+) -> list[LandedRecord]:
+    """Land one connector's rows in read order; new versions in segments."""
+    naming = kit.texts.record_spec(resource).id
+    writer = SegmentWriter(
+        lake, segment_prefix(installation, kit.name, resource, run_id)
     )
+    #: Per record id, the version this read last saw: its hash, and its
+    #: address or the slot it was written to.
+    seen: dict[str, tuple[str, str | int]] = {}
+    read: list[tuple[str, str, datetime, str | int, bool]] = []
+    for batch in batches:
+        for row in batch:
+            retrieved_at = now()
+            data = canonical_bytes(row)
+            digest = hashlib.sha256(data).hexdigest()
+            rid = record_id(row, naming)
+            held = seen.get(rid) or index.held(kit.name, resource, rid)
+            if held is not None and held[0] == digest:
+                read.append((rid, digest, retrieved_at, held[1], False))
+                continue
+            slot = writer.add(data)
+            seen[rid] = (digest, slot)
+            read.append((rid, digest, retrieved_at, slot, True))
+    writer.flush()
+    return [
+        LandedRecord(
+            installation=installation,
+            kit=kit.name,
+            resource=resource,
+            connector=connector,
+            record_id=rid,
+            lake_key=where if isinstance(where, str) else writer.address(where),
+            record_hash=digest,
+            retrieved_at=retrieved_at,
+            run_at=run_at,
+            written=written,
+        )
+        for rid, digest, retrieved_at, where, written in read
+    ]
 
 
 def read_record(lake: Lake, landed: LandedRecord) -> dict[str, Any]:
     """The landed record, read back from the lake."""
     return json.loads(lake.get(landed.lake_key))
+
+
+def read_landed(lake: Lake, landed: Iterable[LandedRecord]) -> list[dict[str, Any]]:
+    """The landed records, read back from the lake in order; each segment once."""
+    return [json.loads(data) for data in lake.get_many(r.lake_key for r in landed)]
 
 
 def seen_at(landed: LandedRecord) -> str:
@@ -430,7 +456,25 @@ def landed_document(lake: Lake, landed: LandedRecord) -> dict[str, Any]:
     Raises:
         LandError: The record already has a ``seen_at`` field.
     """
-    record = read_record(lake, landed)
+    return _with_seen_at(read_record(lake, landed), landed)
+
+
+def landed_documents(
+    lake: Lake, landed: Iterable[LandedRecord]
+) -> list[dict[str, Any]]:
+    """:func:`landed_document` of each record, in order; each segment read once.
+
+    Raises:
+        LandError: A record already has a ``seen_at`` field.
+    """
+    landed = list(landed)
+    return [
+        _with_seen_at(record, item)
+        for record, item in zip(read_landed(lake, landed), landed, strict=True)
+    ]
+
+
+def _with_seen_at(record: dict[str, Any], landed: LandedRecord) -> dict[str, Any]:
     if SEEN_AT in record:
         raise LandError(f"record {landed.record_id!r} already has a {SEEN_AT!r} field")
     return {**record, SEEN_AT: seen_at(landed)}

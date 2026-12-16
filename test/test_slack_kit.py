@@ -17,6 +17,7 @@ from graflo.architecture.contract.bindings import APIConnector
 from graflo.connections.sources import ApiAuth
 from graflo.data_source.api import APIDataSource
 from graflo.data_source.api_response import APIBodyError
+from graflo.lake import FileLake, MemoryLake
 
 from graflo_sources.cli import main
 from graflo_sources.emulator.app import create_app
@@ -27,15 +28,15 @@ from graflo_sources.emulator.world import World, load_world
 from graflo_sources.episodes import build_episodes
 from graflo_sources.index import index_config, landed_records
 from graflo_sources.kit import Kit, check_kit, load_kit
-from graflo_sources.lake import FileLake, MemoryLake
 from graflo_sources.lander import (
     ApiConnection,
     LandedRecord,
     LandResult,
     canonical_bytes,
-    lake_key,
     land,
     landed_document,
+    read_record,
+    segment_prefix,
 )
 from graflo_sources.records import build_source_records, record_containers
 
@@ -128,7 +129,7 @@ def test_both_channels_land_through_the_parent_chain(ada: Landing) -> None:
     assert len(history) == 6 + 4 + 6 + 2 and len(replies) == 4 + 3 + 3
     # child rows carry the fields they were fetched with
     reply = next(r for r in result.records if r.resource == "replies")
-    assert reply.record is not None and {"channel", "thread"} <= set(reply.record)
+    assert {"channel", "thread"} <= set(read_record(ada.lake, reply))
     assert set(result.high_water) == {"slack_history", "slack_replies"}
 
 
@@ -146,7 +147,12 @@ def test_a_re_pull_past_the_watermark_lands_nothing(
     # the parents read again are older than the mark, which never moves back
     assert again.high_water == {"slack_replies": first.high_water["slack_replies"]}
     assert set(lake.objects) == keys
-    assert build_source_records(again.records, slack_kit.texts, lake).records == []
+    assert (
+        build_source_records(
+            again.records, slack_kit.texts, lake, run_id="run-1"
+        ).records
+        == []
+    )
 
 
 def test_a_posted_message_lands_as_exactly_one_new_record(
@@ -166,7 +172,9 @@ def test_a_posted_message_lands_as_exactly_one_new_record(
     assert [r.record_id for r in later.records if r.written] == [
         f"{SUPPORT}:{posted['ts']}"
     ]
-    records = build_source_records(later.records, slack_kit.texts, lake).records
+    records = build_source_records(
+        later.records, slack_kit.texts, lake, run_id="run-1"
+    ).records
     assert [r.source_record_id for r in records] == [f"slack:{SUPPORT}:{posted['ts']}"]
 
 
@@ -191,7 +199,9 @@ def test_a_posted_reply_lands_as_exactly_one_new_record(
         ("replies", f"{SUPPORT}:{posted['ts']}"),
         ("replies", f"{SUPPORT}:{s8}"),
     }
-    (record,) = build_source_records(later.records, slack_kit.texts, lake).records
+    (record,) = build_source_records(
+        later.records, slack_kit.texts, lake, run_id="run-1"
+    ).records
     assert record.source_record_id == f"slack:{SUPPORT}:{posted['ts']}"
     assert record.thread_id == f"slack:{SUPPORT}:{s8}"
 
@@ -245,7 +255,7 @@ def test_source_records_carry_permalinks_containers_threads_and_person_keys(
     landed = ada.result
     workspace = f"{ada.live.base_url}/slack"
     result = build_source_records(
-        landed.records, slack_kit.texts, lake, base_url=workspace
+        landed.records, slack_kit.texts, lake, base_url=workspace, run_id="run-1"
     )
     # Slack's own messages (a join, a leave, a conversion, archiving) are no text
     assert sorted(s.reason for s in result.skipped) == [
@@ -304,7 +314,9 @@ def test_source_records_land_through_the_push_resource_on_the_persons_agent(
     landed = ada.result
     record = next(
         r
-        for r in build_source_records(landed.records, slack_kit.texts, lake).records
+        for r in build_source_records(
+            landed.records, slack_kit.texts, lake, run_id="run-1"
+        ).records
         if r.author_id == ADA
     )
     model = slack_kit.manifest().require_ingestion_model()
@@ -318,6 +330,7 @@ def test_source_records_land_through_the_push_resource_on_the_persons_agent(
     (source,) = entities["SourceRecord"]
     assert source["channel_id"] == record.container["channel_id"]
     # when the message was written, not when it was read
+    assert record.written_at is not None
     assert source["written_at"] == datetime.fromisoformat(record.written_at)
     assert source["written_at"] != source["retrieved_at"]
     assert "zone_key" not in source and "container" not in source
@@ -326,8 +339,7 @@ def test_source_records_land_through_the_push_resource_on_the_persons_agent(
     assert target["agent_id"] == "ada.holm@orchard-labs.example"
     assert props == {"role": "author"}
 
-    user = next(r.record for r in landed.records if r.resource == "users")
-    assert user is not None
+    user = next(read_record(lake, r) for r in landed.records if r.resource == "users")
     (person,) = model.fetch_resource("users").cast_document(user).entities["Agent"]
     assert person["agent_id"] == person["email"] == user["profile"]["email"]
     assert person["label"] == user["profile"]["real_name"] == "Ada Holm"
@@ -339,7 +351,9 @@ def test_every_message_is_posted_in_its_conversation_and_its_episode_knows_it(
 ) -> None:
     lake = ada.lake
     landed = ada.result
-    records = build_source_records(landed.records, slack_kit.texts, lake).records
+    records = build_source_records(
+        landed.records, slack_kit.texts, lake, run_id="run-1"
+    ).records
     model = slack_kit.manifest().require_ingestion_model()
     resource = model.fetch_resource("source_records")
     assert {r.unit for r in records} == {"message", "reply"}
@@ -383,7 +397,9 @@ def test_episodes_carry_the_threads_earlier_messages(
 ) -> None:
     lake = ada.lake
     landed = ada.result
-    records = build_source_records(landed.records, slack_kit.texts, lake).records
+    records = build_source_records(
+        landed.records, slack_kit.texts, lake, run_id="run-1"
+    ).records
     episodes = {e.source_id: e for e in build_episodes(records, lake, context_window=5)}
     s4 = episodes[f"slack:{SUPPORT}:{_ts(ada.live, 'S4')}"]
     assert s4.text.startswith("Correction: the sync worker runs build 3.0")
@@ -630,8 +646,8 @@ def test_only_slacks_system_subtypes_are_skipped(slack_kit: Kit) -> None:
         data = canonical_bytes(row)
         digest = hashlib.sha256(data).hexdigest()
         rid = f"{SUPPORT}:{row['ts']}"
-        key = lake.put(
-            lake_key(SLACK_INSTALLATION, "slack", "history", rid, digest), data
+        (key,) = lake.put_batch(
+            segment_prefix(SLACK_INSTALLATION, "slack", "history", "run-1"), [data]
         )
         landed.append(
             LandedRecord(
@@ -647,7 +663,7 @@ def test_only_slacks_system_subtypes_are_skipped(slack_kit: Kit) -> None:
                 written=True,
             )
         )
-    result = build_source_records(landed, slack_kit.texts, lake)
+    result = build_source_records(landed, slack_kit.texts, lake, run_id="run-1")
     assert len(result.records) == 3
     assert sorted(s.reason for s in result.skipped) == [
         "excluded: subtype is 'channel_join'",

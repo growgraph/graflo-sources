@@ -33,11 +33,12 @@ Parcels come back through the depot that sent them.
 `land_document(lake, name, text, max_chars=...)` (`graflo_sources.upload`) lands
 an uploaded document:
 
-- the file under `lake/upload/document/<name>/`, and each section beside it;
+- the file in a segment of its run, unless the index already holds that version;
+- each section's text as a rendered text, which keeps its address while unchanged;
 - one run in the index of installation `upload`, kit `document`.
 
-It returns the run id, whether the file was new, one `SectionRecord` per section
-and the sections' episodes.
+It returns the run id, whether the file was new, one `TextUnit` per section and
+the sections' episodes.
 
 The document kit (`kits/document/`) has no API connector. Compose it into a
 manifest, and its push resource `source_records` casts the section records as

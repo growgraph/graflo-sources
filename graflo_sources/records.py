@@ -2,14 +2,13 @@
 
 Each record is what a kit manifest's ``source_records`` resource lands, through
 a push connector, as the provenance aspect's ``SourceRecord`` with
-``wasAttributedTo`` its author. The text stays in the lake, at ``lake_key``
-and ``lake_pointer``: inside the landed record for a plain unit, or, for a
-rendered or sectioned unit, as its own object beside the record (pointer ``""``)::
-
-    <record directory>/units/<unit name>/<unit id>/<section>/<text hash>.txt
-
-where ``<section>`` is ``0`` for a whole text and the section's anchor for
-unit ``<unit id>#<anchor>`` (see :func:`graflo_sources.render.sections`).
+``wasAttributedTo`` its author. The text stays in the lake, at the address
+``lake_key`` and the pointer ``lake_pointer``: inside the landed record for a
+plain unit, or, for a rendered or sectioned unit, as its own payload (pointer
+``""``) in the segments of its resource's units folder
+(:func:`~graflo_sources.lander.segment_prefix`). The run index holds each
+rendered text's hash and address (:meth:`~graflo_sources.index.IndexRun.render`),
+so an unchanged text keeps its address and is not written again.
 
 :func:`record_containers` gives each landed record of a content resource its
 unit's native container, for stamping what the record itself is cast to.
@@ -20,15 +19,16 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from graflo.lake import Lake, SegmentWriter
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from .index import IndexRun, index_config, open_run
 from .kit import Kit
-from .lake import Lake
-from .lander import HASH_CHARS, LandedRecord, key_part
+from .lander import UNITS, LandedRecord, segment_prefix
 from .paths import get_path, lookup, path_pointer, pointer, render_template
 from .render import blocks, join, sections
 from .texts import (
@@ -71,24 +71,26 @@ class RecordSubject(BaseModel):
         return value
 
 
-class SourceRecordRecord(BaseModel):
-    """One text unit, as the provenance aspect's ``SourceRecord`` is landed from.
+class TextUnit(BaseModel):
+    """One text unit, as the provenance aspect's ``SourceRecord`` is landed from:
+    a unit a kit's ``texts.yaml`` declares, or a section of an uploaded document.
 
     Attributes:
         source_record_id: The unit id, ``<provider>:<field>:...``.
         source_uri: The provider page that shows the unit; ``None`` when the
             kit declares no permalink or a placeholder is unset.
-        lake_key: The lake object holding the text: the landed record, or the
-            unit's rendered text.
+        lake_key: The lake address of the text's payload: the landed record,
+            or the unit's rendered text; opaque.
         lake_pointer: JSON pointer to the text inside the landed record; ``""``
-            when the object is the text itself (UTF-8).
+            when the payload is the text itself (UTF-8).
         media_type: Media type of the text.
         content_hash: ``sha256:<hex>`` of the text, UTF-8: of exactly the
             rendered text for a rendered unit.
         retrieved_at: When the record was read.
         written_at: When the text was written: ISO 8601 as the provider states
-            it, or UTC with microseconds when the kit declares epoch times.
-        author_id: The author's provider id.
+            it, or UTC with microseconds when the kit declares epoch times;
+            ``None`` when unknown (a document that declares no date).
+        author_id: The author's provider id; ``None`` for an upload.
         author_key: The author's person key (email) from the kit's ``people``
             records; ``None`` when the kit declares none or the person has none.
         role: The author's role towards the record.
@@ -113,8 +115,8 @@ class SourceRecordRecord(BaseModel):
     media_type: str
     content_hash: str
     retrieved_at: datetime
-    written_at: str
-    author_id: str
+    written_at: str | None
+    author_id: str | None
     author_key: str | None = None
     role: str = "author"
     thread_id: str
@@ -142,7 +144,7 @@ class RecordsResult(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    records: list[SourceRecordRecord] = Field(default_factory=list)
+    records: list[TextUnit] = Field(default_factory=list)
     skipped: list[SkippedUnit] = Field(default_factory=list)
 
 
@@ -188,10 +190,8 @@ def people_index(
     if spec is None:
         return {}
     latest: dict[str, tuple[datetime, str | None]] = {}
-    for item in landed:
-        if item.resource != spec.resource:
-            continue
-        record = json.loads(lake.get(item.lake_key))
+    items = [item for item in landed if item.resource == spec.resource]
+    for item, record in zip(items, _read(lake, items), strict=True):
         pid, key = get_path(record, spec.id), get_path(record, spec.key)
         if pid is None or isinstance(pid, (dict, list)):
             continue
@@ -228,24 +228,9 @@ def _same(spec: TextUnitSpec, item: dict[str, Any], record: dict[str, Any]) -> b
     return first is not None and first == second
 
 
-def unit_key(record_key: str, unit: str, unit_id: str, section: str, text: str) -> str:
-    """The lake key of a unit's rendered text, beside its landed record.
-
-    Content-addressed, so a key is written once and an unchanged text lands
-    on the key it already has.
-    """
-    directory = record_key.rsplit("/", 1)[0]
-    digest = hashlib.sha256(text.encode("utf-8")).hexdigest()[:HASH_CHARS]
-    return "/".join(
-        [
-            directory,
-            "units",
-            key_part(unit),
-            key_part(unit_id),
-            key_part(section),
-            f"{digest}.txt",
-        ]
-    )
+def _read(lake: Lake, items: list[LandedRecord]) -> list[dict[str, Any]]:
+    """The landed records of *items*, in order; each segment read once."""
+    return [json.loads(data) for data in lake.get_many(i.lake_key for i in items)]
 
 
 def _texts(spec: TextUnitSpec, raw: str) -> list[tuple[str | None, str]]:
@@ -391,9 +376,11 @@ def _build_units(
     provider: str,
     base_url: str | None,
     people: Mapping[str, str],
-    lake: Lake,
     joined: Joined,
-) -> list[SourceRecordRecord]:
+) -> list[tuple[TextUnit, str | None]]:
+    """The unit's records, each with the text to write for it: ``None`` for a
+    plain unit, whose text stays in the landed record; a rendered one is
+    returned with an empty ``lake_key``."""
     scopes = _joined(spec, item, record, joined)
     excluded = _excluded(spec, scopes)
     if excluded is not None:
@@ -433,40 +420,34 @@ def _build_units(
             metadata[path] = value
     written_at = _written_at(_scalar(spec.written_at, *scopes), spec.written_at_format)
     subject = _subject(spec.subject, scopes)
-    built: list[SourceRecordRecord] = []
+    built: list[tuple[TextUnit, str | None]] = []
     for index, (anchor, text) in enumerate(texts):
         if not spec.rendered:
-            source_id, key = unit_id, landed.lake_key
+            source_id, key, pending = unit_id, landed.lake_key, None
             text_pointer = item_pointer + path_pointer(spec.text)
         else:
-            section = anchor if anchor is not None else "0"
             source_id = unit_id if anchor is None else f"{unit_id}#{anchor}"
-            key = lake.put(
-                unit_key(landed.lake_key, spec.name, unit_id, section, text),
-                text.encode("utf-8"),
-            )
-            text_pointer = ""
-        built.append(
-            SourceRecordRecord(
-                source_record_id=source_id,
-                source_uri=source_uri,
-                lake_key=key,
-                lake_pointer=text_pointer,
-                media_type=spec.media_type,
-                content_hash=text_hash(text),
-                retrieved_at=landed.retrieved_at,
-                written_at=written_at,
-                author_id=author,
-                author_key=people.get(author),
-                thread_id=thread_id,
-                container=container,
-                section_index=index,
-                unit=spec.name,
-                resource=landed.resource,
-                metadata=metadata,
-                subject=subject,
-            )
+            key, pending, text_pointer = "", text, ""
+        built_record = TextUnit(
+            source_record_id=source_id,
+            source_uri=source_uri,
+            lake_key=key,
+            lake_pointer=text_pointer,
+            media_type=spec.media_type,
+            content_hash=text_hash(text),
+            retrieved_at=landed.retrieved_at,
+            written_at=written_at,
+            author_id=author,
+            author_key=people.get(author),
+            thread_id=thread_id,
+            container=container,
+            section_index=index,
+            unit=spec.name,
+            resource=landed.resource,
+            metadata=metadata,
+            subject=subject,
         )
+        built.append((built_record, pending))
     return built
 
 
@@ -485,8 +466,9 @@ def _join_index(landed: list[LandedRecord], texts: TextsConfig, lake: Lake) -> J
     index: dict[tuple[str, str | None], dict[str, dict[str, Any]]] = {
         key: {} for key in keys
     }
-    for (resource, rid), item in sorted(latest.items()):
-        record = json.loads(lake.get(item.lake_key))
+    ordered = sorted(latest.items())
+    records = _read(lake, [item for _, item in ordered])
+    for ((resource, rid), _), record in zip(ordered, records, strict=True):
         for res, match in keys:
             if res != resource:
                 continue
@@ -496,46 +478,101 @@ def _join_index(landed: list[LandedRecord], texts: TextsConfig, lake: Lake) -> J
     return index
 
 
+def place_texts(
+    index: IndexRun,
+    lake: Lake,
+    installation: str,
+    kit: str,
+    pending: list[tuple[TextUnit, str]],
+    *,
+    clock: Callable[[], datetime],
+) -> list[TextUnit]:
+    """Each of *pending*'s units with the address of its text, rendering recorded.
+
+    A text *index* holds with the same hash keeps its address; the others are
+    written to the segments of their resource's units folder. The rendering is
+    recorded in *index* (:meth:`~graflo_sources.index.IndexRun.render`).
+
+    Args:
+        index: The open run the texts are rendered in.
+        lake: Where the texts land.
+        installation: The installation the units come from.
+        kit: The kit the units come from.
+        pending: Units of rendered texts, each with its text.
+        clock: Times the rendering.
+    """
+    started_at = clock()
+    writers: dict[str, SegmentWriter] = {}
+    slots: list[tuple[TextUnit, str, int | None]] = []
+    for unit, text in pending:
+        held = index.held_text(kit, unit)
+        if held is not None:
+            slots.append((unit, held, None))
+            continue
+        prefix = segment_prefix(installation, kit, unit.resource, UNITS)
+        writer = writers.setdefault(prefix, SegmentWriter(lake, prefix))
+        slots.append((unit, prefix, writer.add(text.encode("utf-8"))))
+    for writer in writers.values():
+        writer.flush()
+    placed = [
+        unit.model_copy(
+            update={"lake_key": where if slot is None else writers[where].address(slot)}
+        )
+        for unit, where, slot in slots
+    ]
+    index.render(kit, placed, started_at=started_at, ended_at=clock())
+    return placed
+
+
 def build_source_records(
     landed: Iterable[LandedRecord],
     texts: TextsConfig,
     lake: Lake,
     *,
+    run_id: str,
     base_url: str | None = None,
+    clock: Callable[[], datetime] | None = None,
 ) -> RecordsResult:
     """One SourceRecord record per text unit in *landed*, read from the lake.
 
     A unit missing its text, id, author, time or a required container id is
     skipped with its reason -- never emitted without its container. The same
-    unit landed
-    several times (re-pulled, edited, moved, or under two resources) is
-    emitted once, as read last: its latest text and container. Authors get their person key from the kit's
-    ``people`` records among *landed*. A unit its ``skip_if`` excludes is
-    skipped with the reason, as is one a ``join`` that applies finds no record
-    for among *landed*, or whose text cannot be rendered. The text of a
-    rendered or sectioned unit is written to *lake*, once, beside its landed
-    record.
+    unit landed several times (re-pulled, edited, moved, or under two
+    resources) is emitted once, as read last: its latest text and container.
+    Authors get their person key from the kit's ``people`` records among
+    *landed*. A unit its ``skip_if`` excludes is skipped with the reason, as is
+    one a ``join`` that applies finds no record for among *landed*, or whose
+    text cannot be rendered. The texts of the rendered or sectioned units are
+    placed by :func:`place_texts`, in run *run_id* of the index of *landed*'s
+    installation and kit.
 
     Args:
-        landed: Landed records, as the lander returns or an index lists them.
+        landed: Landed records of one installation and kit, as the lander
+            returns or an index lists them.
         texts: The kit's text units.
         lake: The lake the records were landed in.
+        run_id: The run the texts are rendered in.
         base_url: Fills ``{base_url}`` in permalink templates.
+        clock: Times the rendering; UTC now by default.
+
+    Raises:
+        ValueError: *landed* spans more than one installation or kit.
     """
     landed = list(landed)
+    origins = {(item.installation, item.kit) for item in landed}
+    if len(origins) > 1:
+        raise ValueError(f"landed records of several kits: {sorted(origins)}")
     people = people_index(landed, texts, lake)
     joined = _join_index(landed, texts, lake)
     result = RecordsResult()
-    latest: dict[str, SourceRecordRecord] = {}
+    #: Per unit, its record as read last and the text to place.
+    latest: dict[str, tuple[TextUnit, str | None]] = {}
     by_resource: dict[str, list[TextUnitSpec]] = {}
     for spec in texts.units:
         by_resource.setdefault(spec.resource, []).append(spec)
-    for item in landed:
-        specs = by_resource.get(item.resource)
-        if not specs:
-            continue
-        record = json.loads(lake.get(item.lake_key))
-        for spec in specs:
+    items = [item for item in landed if item.resource in by_resource]
+    for item, record in zip(items, _read(lake, items), strict=True):
+        for spec in by_resource[item.resource]:
             for unit, item_pointer in _units_of(spec, record):
                 try:
                     built = _build_units(
@@ -547,7 +584,6 @@ def build_source_records(
                         texts.provider,
                         base_url,
                         people,
-                        lake,
                         joined,
                     )
                 except _Skip as exc:
@@ -560,11 +596,27 @@ def build_source_records(
                         )
                     )
                     continue
-                for one in built:
+                for one, text in built:
                     held = latest.get(one.source_record_id)
-                    if held is None or one.retrieved_at >= held.retrieved_at:
-                        latest[one.source_record_id] = one
-    result.records = list(latest.values())
+                    if held is None or one.retrieved_at >= held[0].retrieved_at:
+                        latest[one.source_record_id] = (one, text)
+    pending = [(one, text) for one, text in latest.values() if text is not None]
+    placed: dict[str, TextUnit] = {}
+    if pending:
+        ((installation, kit),) = origins
+        with open_run(index_config(lake, installation, kit), run_id) as index:
+            for one in place_texts(
+                index,
+                lake,
+                installation,
+                kit,
+                pending,
+                clock=clock or (lambda: datetime.now(UTC)),
+            ):
+                placed[one.source_record_id] = one
+    result.records = [
+        placed.get(source_id, one) for source_id, (one, _) in latest.items()
+    ]
     return result
 
 
@@ -617,8 +669,10 @@ def record_containers(
         return {}
     joined = _join_index(landed, texts, lake)
     found: dict[RecordRef, dict[str, str] | None] = {}
-    for ref, item in latest.items():
-        record = json.loads(lake.get(item.lake_key))
+    refs = list(latest)
+    records = _read(lake, [latest[ref] for ref in refs])
+    for ref, record in zip(refs, records, strict=True):
+        item = latest[ref]
         if item.resource in specs:
             found[ref] = _record_container(specs[item.resource], record, joined)
             continue

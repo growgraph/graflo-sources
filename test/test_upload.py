@@ -9,10 +9,10 @@ from graflo import GraphEngine, IngestionParams
 from graflo.connections.graph_tables import GraphTablesConfig
 from graflo.db.manager import ConnectionManager
 from graflo.hq.registry_builder import RegistryBuilder
+from graflo.lake import MemoryLake
 
 from graflo_sources.index import index_config, landed_records, list_reads, list_runs
 from graflo_sources.kit import check_kit, kits_root, load_kit
-from graflo_sources.lake import MemoryLake
 from graflo_sources.upload import DOCUMENT_KIT, UPLOAD_INSTALLATION, land_document
 
 MANUAL = """---
@@ -44,7 +44,11 @@ def test_an_upload_lands_the_file_and_one_record_per_section() -> None:
         "doc:manual#faults",
     ]
     first = landing.records[0]
-    assert first.lake_key.startswith("lake/upload/document/manual/installation/")
+    # the file in a segment of the upload's run, the sections in the units folder
+    assert sorted(key.split("/")[-2] for key in lake.objects) == [
+        landing.run_id,
+        "units",
+    ]
     assert (
         lake.get(first.lake_key).decode()
         == "Installation\n\nMount the scanner on the dock rail."
@@ -67,6 +71,9 @@ def test_an_upload_is_a_run_in_the_index_and_its_file_the_landed_record() -> Non
     again = land_document(lake, "manual", MANUAL, clock=lambda: AT)
 
     assert not again.new and again.run_id != first.run_id
+    # Neither the file nor an unchanged section is written again.
+    assert len(lake.objects) == 2
+    assert [r.lake_key for r in again.records] == [r.lake_key for r in first.records]
     runs = list_runs(_index(lake))
     assert [r.run_id for r in runs] == sorted([first.run_id, again.run_id])
     assert all(r.ended_at is not None for r in runs)
@@ -77,7 +84,7 @@ def test_an_upload_is_a_run_in_the_index_and_its_file_the_landed_record() -> Non
         _index(lake), installation=UPLOAD_INSTALLATION, kit=DOCUMENT_KIT
     )
     assert (file.resource, file.record_id) == ("document", "manual")
-    assert file.lake_key.startswith("lake/upload/document/manual/")
+    assert lake.get(file.lake_key) == MANUAL.encode()
     # The same file again wrote no version.
     assert (
         landed_records(

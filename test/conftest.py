@@ -4,33 +4,14 @@ from pathlib import Path
 from typing import NamedTuple
 
 import pytest
+from graflo.lake import MemoryLake
 
 from graflo_sources.emulator.testing import LiveEmulator
 from graflo_sources.emulator.world import World, load_world
 from graflo_sources.kit import Kit, load_kit
-from graflo_sources.lake import MemoryLake
 from graflo_sources.lander import LandResult
 
 pytest_plugins = ["graflo_sources.emulator.pytest_plugin"]
-
-
-def pytest_addoption(parser: pytest.Parser) -> None:
-    parser.addoption(
-        "--run-s3",
-        action="store_true",
-        help="Run the tests marked s3, against a live S3 API (LAKE_S3_* variables).",
-    )
-
-
-def pytest_collection_modifyitems(
-    config: pytest.Config, items: list[pytest.Item]
-) -> None:
-    if config.getoption("--run-s3"):
-        return
-    skip = pytest.mark.skip(reason="needs a live S3 API; pass --run-s3")
-    for item in items:
-        if item.get_closest_marker("s3") is not None:
-            item.add_marker(skip)
 
 
 KITS = Path(__file__).resolve().parent.parent / "kits"

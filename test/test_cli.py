@@ -8,14 +8,14 @@ from pathlib import Path
 import click
 import pytest
 from click.testing import CliRunner
+from graflo.lake import FileLake, S3Lake
 
 from graflo_sources.cli import main, open_lake
 from graflo_sources.emulator.testing import LiveEmulator
 from graflo_sources.index import index_config, since_last
-from graflo_sources.lake import FileLake, S3Lake
 
 from .conftest import INSTALLATION, KITS
-from .test_lake import FakeS3
+from .fake_s3 import FakeS3
 
 
 def _lines(path: Path) -> list[dict]:

@@ -1,28 +1,16 @@
 # The S3 lake
 
-How does a lake in a bucket stay immutable under concurrent writers?
+How do I keep the lake in a bucket?
 
-`S3Lake(client, bucket, prefix)`, or `S3Lake.from_config(S3ConnConfig)`, is a
-lake in a bucket; the address is the key, as for `FileLake`. It needs the `s3`
-extra:
+The lake is GraFlo's (`graflo.lake`). `S3Lake(client, bucket, prefix)`, or
+`S3Lake.from_config(S3ConnConfig)`, keeps it in a bucket, one object per segment,
+written once; GraFlo's
+[lake guide](https://growgraph.github.io/graflo/guides/lake/) says how writes,
+reads and rewrites behave. It needs the `s3` extra:
 
 ```bash
 pip install "graflo-sources[s3]"
 ```
-
-## Writes
-
-- A put reads the key first: the same bytes are a no-op, different bytes raise
-  `LakeConflictError`.
-- A new key is written with `If-None-Match: *`, so a racing writer gets the
-  server's `412`, and a `409` is compared once more.
-- A server answering `501` to the condition is written to without it, never over
-  a key it would not let us read.
-- A read refused with `403` leaves the key unknown, not absent: the conditional
-  put decides. A key that exists but cannot be read, or a refused put, raises
-  `LakeAccessError`.
-
-A server that ignores `If-None-Match` is not detected.
 
 ## On the command line
 
@@ -37,8 +25,3 @@ A server that ignores `If-None-Match` is not detected.
 
 Unset credentials fall back to boto3's own (`AWS_*`). The run index is a
 graph-tables store under the same prefix, with the same endpoint and keys.
-
-## Testing
-
-`uv run pytest --run-s3` adds the live test, against an S3 API on
-`localhost:8333` by default (SeaweedFS, for one), or the `LAKE_S3_*` variables.

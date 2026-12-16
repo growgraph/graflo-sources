@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from graflo.lake import MemoryLake
 from pydantic import ValidationError
 
 from graflo_sources import records
@@ -20,9 +21,15 @@ from graflo_sources.episodes import (
     build_episodes,
     read_text,
 )
+from graflo_sources.index import (
+    index_config,
+    landed_records,
+    list_reads,
+    open_run,
+    read_records,
+)
 from graflo_sources.kit import Kit, ManifestEntry, PackInfo
-from graflo_sources.lake import MemoryLake
-from graflo_sources.lander import LandedRecord, canonical_bytes, lake_key
+from graflo_sources.lander import UNITS, LandedRecord, canonical_bytes, segment_prefix
 from graflo_sources.paths import render_template, resolve_pointer
 from graflo_sources.records import RecordSubject, build_source_records, text_hash
 from graflo_sources.texts import TextsConfig
@@ -85,7 +92,9 @@ ISSUE: dict[str, Any] = {
 def _landed(lake: MemoryLake, record: dict) -> LandedRecord:
     data = canonical_bytes(record)
     digest = hashlib.sha256(data).hexdigest()
-    key = lake.put(lake_key("site-1", "tracker", "issues", record["key"], digest), data)
+    (key,) = lake.put_batch(
+        segment_prefix("site-1", "tracker", "issues", "run-1"), [data]
+    )
     return LandedRecord(
         installation="site-1",
         kit="tracker",
@@ -103,7 +112,7 @@ def _landed(lake: MemoryLake, record: dict) -> LandedRecord:
 def test_a_list_path_gives_one_unit_per_item_with_a_pointer_to_its_text() -> None:
     lake = MemoryLake()
     landed = _landed(lake, ISSUE)
-    result = build_source_records([landed], TRACKER, lake)
+    result = build_source_records([landed], TRACKER, lake, run_id="run-1")
     ids = [r.source_record_id for r in result.records]
     assert ids == ["tracker:OPS-112:1", "tracker:OPS-112:3"]
     third = result.records[1]
@@ -121,7 +130,7 @@ def test_a_unit_missing_a_required_container_id_is_skipped_never_emitted() -> No
     lake = MemoryLake()
     issue = copy.deepcopy(ISSUE)
     issue["fields"]["security"] = None
-    result = build_source_records([_landed(lake, issue)], TRACKER, lake)
+    result = build_source_records([_landed(lake, issue)], TRACKER, lake, run_id="run-1")
     assert result.records == []
     assert {s.reason for s in result.skipped} >= {
         "no container security_level_id at fields.security.id"
@@ -133,7 +142,7 @@ def test_a_container_id_that_is_no_clean_native_id_skips_the_unit(bad: Any) -> N
     lake = MemoryLake()
     issue = copy.deepcopy(ISSUE)
     issue["fields"]["project"]["id"] = bad
-    result = build_source_records([_landed(lake, issue)], TRACKER, lake)
+    result = build_source_records([_landed(lake, issue)], TRACKER, lake, run_id="run-1")
     assert result.records == []
     assert "no container project_id at fields.project.id" in {
         s.reason for s in result.skipped
@@ -143,7 +152,7 @@ def test_a_container_id_that_is_no_clean_native_id_skips_the_unit(bad: Any) -> N
 def test_records_of_resources_without_text_units_are_ignored() -> None:
     lake = MemoryLake()
     landed = _landed(lake, ISSUE).model_copy(update={"resource": "projects"})
-    assert build_source_records([landed], TRACKER, lake).records == []
+    assert build_source_records([landed], TRACKER, lake, run_id="run-1").records == []
 
 
 TICKETS = TextsConfig.model_validate(
@@ -193,7 +202,7 @@ def test_an_html_unit_split_at_headings_lands_each_section_as_its_own_text() -> 
     lake = MemoryLake()
     landed = _landed(lake, TICKET)
     raw = lake.get(landed.lake_key)
-    result = build_source_records([landed], TICKETS, lake)
+    result = build_source_records([landed], TICKETS, lake, run_id="run-1")
     assert result.skipped == []
     sections = {
         r.source_record_id: r for r in result.records if r.unit == "description"
@@ -209,11 +218,8 @@ def test_an_html_unit_split_at_headings_lands_each_section_as_its_own_text() -> 
     assert second.media_type == "text/plain"
     assert second.content_hash == text_hash(text)
     assert lake.get(second.lake_key) == text.encode("utf-8")
-    directory = landed.lake_key.rsplit("/", 1)[0]
-    assert second.lake_key.startswith(
-        f"{directory}/units/description/tracker:OPS-7/symptom/"
-    )
-    assert second.lake_key.endswith(".txt")
+    units = segment_prefix("site-1", "tracker", "issues", UNITS)
+    assert second.lake_key.startswith(f"{units}/")
     assert second.thread_id == "tracker:OPS-7"
     assert lake.get(landed.lake_key) == raw  # the landed record is untouched
     assert [read_text(lake, r) for r in sections.values()] == [
@@ -225,37 +231,77 @@ def test_an_html_unit_split_at_headings_lands_each_section_as_its_own_text() -> 
 
 def test_a_markdown_unit_without_split_keeps_its_unit_id() -> None:
     lake = MemoryLake()
-    result = build_source_records([_landed(lake, TICKET)], TICKETS, lake)
+    result = build_source_records(
+        [_landed(lake, TICKET)], TICKETS, lake, run_id="run-1"
+    )
     (notes,) = [r for r in result.records if r.unit == "summary"]
     assert notes.source_record_id == "tracker:OPS-7:10001"
     assert read_text(lake, notes) == "Urgent: see the log."
-    assert "/units/summary/tracker:OPS-7:10001/0/" in notes.lake_key
+    assert notes.lake_pointer == ""
 
 
-def test_rendered_units_of_an_unchanged_body_land_on_the_same_keys() -> None:
+def test_rendered_units_of_an_unchanged_body_land_on_the_same_addresses() -> None:
     lake = MemoryLake()
     landed = _landed(lake, TICKET)
-    first = build_source_records([landed], TICKETS, lake).records
+    first = build_source_records([landed], TICKETS, lake, run_id="run-1").records
     held = dict(lake.objects)
-    again = build_source_records([landed], TICKETS, lake).records
+    again = build_source_records([landed], TICKETS, lake, run_id="run-1").records
     assert again == first and lake.objects == held
 
     edited = copy.deepcopy(TICKET)
     edited["fields"]["description"] = TICKET["fields"]["description"].replace(
         "the sensor", "the sensor cable"
     )
-    later = build_source_records([_landed(lake, edited)], TICKETS, lake).records
-    changed = {r.source_record_id for r in later} - {
-        r.source_record_id for r in first if r in later
+    later = build_source_records(
+        [_landed(lake, edited)], TICKETS, lake, run_id="run-1"
+    ).records
+    hashes = {r.source_record_id: r.content_hash for r in first}
+    changed = {
+        r.source_record_id
+        for r in later
+        if hashes[r.source_record_id] != r.content_hash
     }
     assert changed == {"tracker:OPS-7#next"}
+    # Only the changed section is written again; the others keep their address.
+    addresses = {r.source_record_id: r.lake_key for r in first}
+    moved = {
+        r.source_record_id for r in later if addresses[r.source_record_id] != r.lake_key
+    }
+    assert moved == changed
+
+
+def test_the_index_holds_each_rendered_text_and_lists_none_as_landed() -> None:
+    lake = MemoryLake()
+    landed = _landed(lake, TICKET)
+    config = index_config(lake, "site-1", "tracker")
+    with open_run(config, "run-1") as index:
+        index.begin(AT, kit_version="1.0.0", manifest_key=None)
+        index.read(
+            "issues", [landed], started_at=AT, ended_at=AT, since=None, high_water=None
+        )
+        index.end(AT)
+
+    built = build_source_records([landed], TICKETS, lake, run_id="run-1").records
+
+    with open_run(config, "run-2") as index:
+        for unit in built:
+            assert index.held_text("tracker", unit) == unit.lake_key
+    (read,) = list_reads(config, "run-1")
+    assert [
+        r.record_id
+        for r in read_records(config, read, installation="site-1", kit="tracker")
+    ] == ["OPS-7"]
+    listed = landed_records(config, installation="site-1", kit="tracker")
+    assert [r.record_id for r in listed] == ["OPS-7"]
 
 
 def test_a_rendered_text_that_does_not_match_its_hash_fails_integrity() -> None:
     lake = MemoryLake()
-    records = build_source_records([_landed(lake, TICKET)], TICKETS, lake).records
-    target = records[0]
-    lake.objects[target.lake_key] = b"tampered"
+    records = build_source_records(
+        [_landed(lake, TICKET)], TICKETS, lake, run_id="run-1"
+    ).records
+    (address,) = lake.put_batch("lake/tampered", [b"tampered"])
+    target = records[0].model_copy(update={"lake_key": address})
     with pytest.raises(IntegrityError):
         read_text(lake, target)
 
@@ -327,7 +373,9 @@ def _row(
 ) -> LandedRecord:
     data = canonical_bytes(record)
     digest = hashlib.sha256(data).hexdigest()
-    key = lake.put(lake_key("site-1", "tracker", resource, rid, digest), data)
+    (key,) = lake.put_batch(
+        segment_prefix("site-1", "tracker", resource, "run-1"), [data]
+    )
     return LandedRecord(
         installation="site-1",
         kit="tracker",
@@ -387,7 +435,7 @@ def test_restricted_units_are_emitted_with_their_native_container() -> None:
             {**comment, "id": "15", "visibility": {"type": "group", "value": "x"}},
         ),
     ]
-    result = build_source_records(landed, JOINED, lake)
+    result = build_source_records(landed, JOINED, lake, run_id="run-1")
     none = {"visibility_type": "", "visibility_id": ""}
     assert {r.source_record_id: r.container for r in result.records} == {
         "tracker:1": {"project_id": "P", "security_level_id": ""},
@@ -466,7 +514,7 @@ def test_epoch_times_become_iso_and_a_bad_one_skips_the_unit() -> None:
     landed = [
         _row(lake, "messages", f"C1:{m['ts']}", m) for m in (message, parent, broken)
     ]
-    result = build_source_records(landed, texts, lake)
+    result = build_source_records(landed, texts, lake, run_id="run-1")
     assert [r.written_at for r in result.records] == ["2026-10-16T09:00:00.500000Z"]
     assert [r.container for r in result.records] == [{"channel_id": "C1"}]
     assert [s.reason for s in result.skipped] == ["not an epoch time: 'yesterday'"]
@@ -484,7 +532,9 @@ def test_a_text_that_fails_to_render_skips_its_unit_only(
 
     monkeypatch.setattr(records, "blocks", fragile)
     lake = MemoryLake()
-    result = build_source_records([_landed(lake, TICKET)], TICKETS, lake)
+    result = build_source_records(
+        [_landed(lake, TICKET)], TICKETS, lake, run_id="run-1"
+    )
     assert {r.unit for r in result.records} == {"description"}
     (skipped,) = result.skipped
     assert skipped.unit == "summary"
@@ -514,7 +564,7 @@ def test_episode_context_is_drawn_from_the_same_container_only() -> None:
         ),
         _row(lake, "comments", "1:11", {**comment, "id": "11", "created": "t3"}),
     ]
-    built = build_source_records(landed, JOINED, lake).records
+    built = build_source_records(landed, JOINED, lake, run_id="run-1").records
     episodes = {e.source_id: e for e in build_episodes(built, lake, context_window=5)}
     assert [c.source_id for c in episodes["tracker:1:11"].context] == ["tracker:1:9"]
     assert episodes["tracker:1:10"].context == []
@@ -528,7 +578,7 @@ def test_an_absent_restriction_skips_and_a_null_one_is_none() -> None:
         _row(lake, "issues", "1", {**base, "id": "1", "security": None}),
         _row(lake, "issues", "2", {**base, "id": "2"}),  # the field was not read
     ]
-    result = build_source_records(landed, JOINED, lake)
+    result = build_source_records(landed, JOINED, lake, run_id="run-1")
     assert [(r.source_record_id, r.container) for r in result.records] == [
         ("tracker:1", {"project_id": "P", "security_level_id": ""})
     ]
@@ -552,7 +602,7 @@ def test_the_latest_version_of_a_unit_wins_with_its_container() -> None:
         update={"retrieved_at": later, "run_at": later}
     )
     for order in ([first, moved], [moved, first]):
-        (record,) = build_source_records(order, JOINED, lake).records
+        (record,) = build_source_records(order, JOINED, lake, run_id="run-1").records
         assert record.container["project_id"] == "Q"
         assert record.retrieved_at == later
 
@@ -699,7 +749,7 @@ def test_a_description_is_about_its_record_and_a_comment_about_its_joined_issue(
         _row(lake, "issues", "1", OPEN_ISSUE),
         _row(lake, "comments", "1:9", COMMENT),
     ]
-    result = build_source_records(landed, SUBJECTED, lake)
+    result = build_source_records(landed, SUBJECTED, lake, run_id="run-1")
     assert result.skipped == []
     subject = RecordSubject(vertex_type="Issue", key={"issue_id": "1"}, label="OPS-1")
     # the comment's label is its issue's key, through the join
@@ -726,7 +776,7 @@ def test_an_unresolved_subject_key_gives_no_subject_never_a_skipped_unit(
     )
     issue = {**OPEN_ISSUE, "site": value}
     landed = [_row(lake, "issues", "1", issue), _row(lake, "comments", "1:9", COMMENT)]
-    result = build_source_records(landed, texts, lake)
+    result = build_source_records(landed, texts, lake, run_id="run-1")
     assert result.skipped == []
     assert {r.source_record_id: r.subject for r in result.records} == {
         "tracker:1": None,
@@ -746,7 +796,7 @@ def test_a_subject_label_that_does_not_resolve_is_none() -> None:
     ]
     by_id = {
         r.source_record_id: r.subject
-        for r in build_source_records(landed, texts, lake).records
+        for r in build_source_records(landed, texts, lake, run_id="run-1").records
     }
     assert by_id["tracker:1"] == RecordSubject(
         vertex_type="Issue", key={"issue_id": "1", "n": 7}
@@ -765,7 +815,9 @@ def test_every_section_of_a_unit_shares_its_subject() -> None:
         "label": "fields.project",
     }
     texts = TextsConfig.model_validate(raw)
-    records = build_source_records([_landed(lake, TICKET)], texts, lake).records
+    records = build_source_records(
+        [_landed(lake, TICKET)], texts, lake, run_id="run-1"
+    ).records
     sections = [r for r in records if r.unit == "description"]
     assert len(sections) == 3
     subject = RecordSubject(
@@ -791,7 +843,7 @@ def test_an_episode_knows_its_records_subject_and_none_without_one() -> None:
         _row(lake, "comments", "1:9", COMMENT),
     ]
     episodes = build_episodes(
-        build_source_records(landed, SUBJECTED, lake).records, lake
+        build_source_records(landed, SUBJECTED, lake, run_id="run-1").records, lake
     )
     known = KnownEntity(
         vertex_type="Issue", key={"issue_id": "1"}, role="subject", label="OPS-1"
@@ -800,7 +852,9 @@ def test_an_episode_knows_its_records_subject_and_none_without_one() -> None:
         "tracker:1": [known],
         "tracker:1:9": [known],
     }
-    plain = build_episodes(build_source_records(landed, JOINED, lake).records, lake)
+    plain = build_episodes(
+        build_source_records(landed, JOINED, lake, run_id="run-1").records, lake
+    )
     assert [e.known for e in plain] == [[], []]
 
 
