@@ -7,11 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A watermarked connector that declares `values` or a `parent` resumes from its watermark; the
+  watermark is applied to the connector, so every request it makes carries it.
+
+### Added
+
+- Contributor License Agreement (`CLA.md`) with a `cla` check on pull requests, and pre-commit in
+  CI.
+- `Emulator.snapshot()` and `Emulator.restore()`: save the emulator's state and put it back in
+  place, on a running server too.
+
 ## [0.3.0] - 2026-12-16
 
 ### Changed
 
-- **Breaking:** needs graflo 2.1 (`graflo[bulk]>=2.1.0,<3`).
+- **Breaking:** needs graflo 2.1.1 (`graflo[bulk]>=2.1.1,<3`).
 - **Breaking:** the lake is graflo's: `graflo_sources.lake` is gone; import `Lake`, `FileLake`,
   `MemoryLake`, `S3Lake`, `SegmentWriter` and the lake errors from `graflo.lake`.
 - **Breaking:** the run index is graflo's lake index (`graflo.lake.index`) with this package's

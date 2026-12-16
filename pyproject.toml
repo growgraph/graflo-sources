@@ -4,7 +4,7 @@ requires = ["hatchling"]
 
 [dependency-groups]
 dev = [
-  "graflo[s3]>=2.1.0,<3",
+  "graflo[s3]>=2.1.1,<3",
   "httpx>=0.28.0,<1",
   "pre-commit>=4.6.2",
   "pytest-xdist>=3.8",
@@ -31,7 +31,7 @@ classifiers = [
 ]
 dependencies = [
   "click>=8.2.0,<9",
-  "graflo[bulk]>=2.1.0,<3",
+  "graflo[bulk]>=2.1.1,<3",
   "pydantic>=2.12.5",
   "pyyaml>=6.0"
 ]
@@ -52,7 +52,7 @@ emulator = [
   "uvicorn>=0.30.0,<1"
 ]
 # `S3Lake` and `--lake s3://…`.
-s3 = ["graflo[s3]>=2.1.0,<3"]
+s3 = ["graflo[s3]>=2.1.1,<3"]
 
 [project.scripts]
 graflo-sources = "graflo_sources.cli:main"
@@ -74,7 +74,8 @@ packages = ["graflo_sources"]
 kits = "graflo_sources/kits"
 
 [tool.pytest.ini_options]
-addopts = "--strict-markers"
+# Tests that share a module's landing run on one xdist worker (see test/conftest.py).
+addopts = "--strict-markers --dist loadgroup"
 testpaths = ["test"]
 
 [tool.ruff.lint.flake8-bugbear]

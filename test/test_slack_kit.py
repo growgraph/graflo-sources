@@ -62,7 +62,7 @@ def shared_ada() -> Iterator[Landing]:
     """The access world landed once as Ada, for the tests that only read it."""
     with serve(create_app(load_world(WORLDS / "access.yaml"))) as live:
         lake = MemoryLake()
-        yield Landing(
+        yield Landing.of(
             live, _land(load_kit(KITS / "slack"), live, lake, "xoxp-emu-ada"), lake
         )
 
@@ -134,14 +134,11 @@ def test_both_channels_land_through_the_parent_chain(ada: Landing) -> None:
 
 
 def test_a_re_pull_past_the_watermark_lands_nothing(
-    slack_kit: Kit, live_emulator: LiveEmulator
+    slack_kit: Kit, ada: Landing
 ) -> None:
-    lake = MemoryLake()
-    first = _land(slack_kit, live_emulator, lake, "xoxp-emu-ada")
+    live, first, lake = ada.live, ada.result, ada.lake
     keys = set(lake.objects)
-    again = _land(
-        slack_kit, live_emulator, lake, "xoxp-emu-ada", since=first.high_water
-    )
+    again = _land(slack_kit, live, lake, "xoxp-emu-ada", since=first.high_water)
     assert _ids(again, "history") == set()
     assert again.written == 0  # replies re-read each parent, unchanged
     # the parents read again are older than the mark, which never moves back
@@ -156,19 +153,16 @@ def test_a_re_pull_past_the_watermark_lands_nothing(
 
 
 def test_a_posted_message_lands_as_exactly_one_new_record(
-    slack_kit: Kit, live_emulator: LiveEmulator
+    slack_kit: Kit, ada: Landing
 ) -> None:
-    lake = MemoryLake()
-    first = _land(slack_kit, live_emulator, lake, "xoxp-emu-ada")
+    live, first, lake = ada.live, ada.result, ada.lake
     posted = _post(
-        live_emulator,
+        live,
         "xoxp-emu-jon",
         channel="#support",
         text="Pinecrest called again: the Oslo sync stopped twice overnight.",
     )
-    later = _land(
-        slack_kit, live_emulator, lake, "xoxp-emu-ada", since=first.high_water
-    )
+    later = _land(slack_kit, live, lake, "xoxp-emu-ada", since=first.high_water)
     assert [r.record_id for r in later.records if r.written] == [
         f"{SUPPORT}:{posted['ts']}"
     ]
@@ -179,21 +173,18 @@ def test_a_posted_message_lands_as_exactly_one_new_record(
 
 
 def test_a_posted_reply_lands_as_exactly_one_new_record(
-    slack_kit: Kit, live_emulator: LiveEmulator
+    slack_kit: Kit, ada: Landing
 ) -> None:
-    lake = MemoryLake()
-    first = _land(slack_kit, live_emulator, lake, "xoxp-emu-ada")
-    s8 = _ts(live_emulator, "S8")
+    live, first, lake = ada.live, ada.result, ada.lake
+    s8 = _ts(live, "S8")
     posted = _post(
-        live_emulator,
+        live,
         "xoxp-emu-ada",
         channel=SUPPORT,
         text="That one is SUP-51, I'll take it.",
         thread_ts=s8,
     )
-    later = _land(
-        slack_kit, live_emulator, lake, "xoxp-emu-ada", since=first.high_water
-    )
+    later = _land(slack_kit, live, lake, "xoxp-emu-ada", since=first.high_water)
     # the parent's raw record changes (reply_count), and is no unit of replies
     assert {(r.resource, r.record_id) for r in later.records if r.written} == {
         ("replies", f"{SUPPORT}:{posted['ts']}"),

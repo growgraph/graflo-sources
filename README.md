@@ -77,6 +77,9 @@ uv run ty check graflo_sources test
 ```
 
 See [Contributing](https://growgraph.github.io/graflo-sources/contributing/).
+Contributors accept the
+[Contributor License Agreement](https://github.com/growgraph/graflo-sources/blob/main/CLA.md)
+once, by commenting on their first pull request.
 
 ## License
 

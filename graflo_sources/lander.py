@@ -318,19 +318,20 @@ def land(
                         result.high_water[name] = read.high_water
                     continue
                 started_at = now()
-                source = RegistryBuilder.api_source(connector, bindings, provider)
+                read_from = connector
                 if connector.watermark is not None and since.get(name) is not None:
-                    params = {
-                        **source.config.params,
-                        **connector.watermark.render(since[name]),
-                    }
-                    source = source.model_copy(
+                    # On the connector, not the source, so an enumerated or
+                    # dependent source carries it too; the copy keeps the
+                    # connector's hash, so its connection still resolves.
+                    read_from = connector.model_copy(
                         update={
-                            "config": source.config.model_copy(
-                                update={"params": params}
-                            )
+                            "params": {
+                                **connector.params,
+                                **connector.watermark.render(since[name]),
+                            }
                         }
                     )
+                source = RegistryBuilder.api_source(read_from, bindings, provider)
                 landed = _land_connector(
                     source.iter_batches(),
                     lake,

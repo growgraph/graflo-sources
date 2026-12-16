@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from graflo_sources.emulator.app import create_app
@@ -16,7 +17,7 @@ from graflo_sources.emulator.facades.slack import (
     permalink_ts,
     slack_ts,
 )
-from graflo_sources.emulator.state import Faults
+from graflo_sources.emulator.state import Emulator, Faults
 from graflo_sources.emulator.world import World, load_world
 
 WORLDS = Path(__file__).resolve().parent / "worlds"
@@ -39,6 +40,12 @@ def client() -> Iterator[TestClient]:
         yield c
 
 
+def _emulator(client: TestClient) -> Emulator:
+    app = client.app
+    assert isinstance(app, FastAPI)
+    return app.state.emulator
+
+
 def _get(client: TestClient, method: str, token: str, **params: Any) -> dict[str, Any]:
     response = client.get(f"{API}/{method}", params=params, headers=bearer(token))
     assert response.status_code == 200, response.text
@@ -46,7 +53,7 @@ def _get(client: TestClient, method: str, token: str, **params: Any) -> dict[str
 
 
 def _ts(client: TestClient, message_id: str) -> str:
-    emulator = client.app.state.emulator  # type: ignore[attr-defined]
+    emulator = _emulator(client)
     (view,) = [m for m in emulator.messages() if m.id == message_id]
     return slack_ts(view.created_at)
 
@@ -274,9 +281,7 @@ def test_posting_where_the_person_is_no_member_is_not_in_channel() -> None:
 
 
 def test_ratelimited_is_http_429_with_retry_after(client: TestClient) -> None:
-    client.app.state.emulator.set_faults(  # type: ignore[attr-defined]
-        Faults(rate_limit_count=1, retry_after_s=7)
-    )
+    _emulator(client).set_faults(Faults(rate_limit_count=1, retry_after_s=7))
     response = client.get(f"{API}/users.list", headers=bearer("xoxp-emu-ada"))
     assert response.status_code == 429
     assert response.headers["Retry-After"] == "7"
@@ -604,7 +609,7 @@ def test_a_member_who_leaves_a_private_channel_loses_its_history() -> None:
 
 
 def test_an_app_installation_reads_no_channel_it_is_not_in(client: TestClient) -> None:
-    emulator = client.app.state.emulator  # type: ignore[attr-defined]
+    emulator = _emulator(client)
     token = emulator.issue(
         None, ["channels:read", "channels:history"], kind="installation"
     ).value

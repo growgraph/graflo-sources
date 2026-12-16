@@ -71,7 +71,7 @@ def shared_ada() -> Iterator[Landing]:
     """The access world landed once as Ada, for the tests that only read it."""
     with serve(create_app(load_world(WORLDS / "access.yaml"))) as live:
         lake = MemoryLake()
-        yield Landing(
+        yield Landing.of(
             live, _land(load_kit(KITS / "jira"), live, lake, "jira-emu-ada"), lake
         )
 
@@ -156,17 +156,16 @@ def test_a_site_admin_lands_issues_comments_roles_and_grants(ada: Landing) -> No
 
 
 def test_a_re_pull_from_the_watermark_lands_only_the_changed_issue(
-    jira_kit: Kit, live_emulator: LiveEmulator
+    jira_kit: Kit, ada: Landing
 ) -> None:
-    lake = MemoryLake()
-    first = _land(jira_kit, live_emulator, lake, "jira-emu-ada")
+    live, first, lake = ada.live, ada.result, ada.lake
     first_units = build_source_records(
         first.records, jira_kit.texts, lake, run_id="run-1"
     ).records
-    live_emulator.emulator.advance(2 * 3600)  # past the correcting comment
+    live.emulator.advance(2 * 3600)  # past the correcting comment
     since = {"jira_issues": first.high_water["jira_issues"]}  # as printed
     held = set(lake.objects)
-    again = _land(jira_kit, live_emulator, lake, "jira-emu-ada", since=since)
+    again = _land(jira_kit, live, lake, "jira-emu-ada", since=since)
     # the search returns the issues updated since the mark's minute
     assert _ids(again, "issues") == {SUP42, SUP47}
     assert _ids(again, "issues", written=True) == {SUP42}
