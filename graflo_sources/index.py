@@ -1,9 +1,8 @@
 """The lake index: what each landing run read and wrote, as a graflo graph.
 
-The index of one installation and kit is a graph-tables store at
-``runs/<installation>/<kit>`` beside the lake's records
-(:meth:`~graflo_sources.lake.Lake.tables_root`). Its manifest,
-``index.manifest.yaml``, casts it in the provenance aspect's types:
+The index of one installation and kit is graflo's lake index
+(``graflo.lake.index``) at ``runs/<installation>/<kit>`` beside the lake's
+records, with this package's columns added (:func:`index_manifest`):
 
 - an ``Activity`` of kind ``land`` is one run, keyed by its run id;
 - an ``Activity`` of kind ``read`` is one connector's read inside a run,
@@ -12,7 +11,12 @@ The index of one installation and kit is a graph-tables store at
 - a ``SourceRecord``, keyed ``<kit>:<resource>:<record id>``, is one landed
   record: its current version's lake key and hash, and when it was last read.
   ``wasGeneratedBy`` names the read that wrote that version; a read that finds
-  the record unchanged moves only ``retrieved_at``.
+  the record unchanged moves only ``retrieved_at``;
+- an ``Activity`` of kind ``render`` is the rendering of the run's text units,
+  keyed ``<run id>/render``, ``isPartOf`` the run;
+- a ``SourceRecord`` keyed ``<kit>:<resource>/units:<unit id>`` is one
+  rendered text, held the same way: an unchanged text keeps its address and is
+  not written again.
 
 A run commits one version when it begins, one per connector it reads whole and
 one when it ends; ``ended_at`` stays unset on a run or read until then. A run
@@ -27,26 +31,34 @@ import hashlib
 from collections.abc import Generator, Iterable, Mapping
 from contextlib import contextmanager
 from datetime import UTC, datetime
-from functools import cache
-from importlib.resources import files
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-import yaml
 from graflo.architecture.contract.manifest import GraphManifest
+from graflo.architecture.schema.vertex import Property, PropertyType
 from graflo.connections.graph_tables import GraphTablesConfig
+from graflo.lake import Lake
+from graflo.lake.index import (
+    PART_OF_FIELD,
+    LakeIndex,
+    activities,
+    entries,
+    generated,
+    open_index,
+    parts,
+)
+from graflo.lake.index import index_manifest as base_index_manifest
 from pydantic import BaseModel, ConfigDict
 
-from .lake import Lake
-from .lander import LandedRecord, key_part
+from .lander import UNITS, LandedRecord, key_part
+
+if TYPE_CHECKING:
+    from .records import TextUnit
 
 RUNS_PREFIX = "runs"
 LAND = "land"
 READ = "read"
+RENDER = "render"
 MEDIA_TYPE = "application/json"
-ACTIVITY = "Activity"
-SOURCE_RECORD = "SourceRecord"
-GENERATED_BY = "wasGeneratedBy"
-PART_OF = "isPartOf"
 ID_FORMAT = "%Y%m%dT%H%M%S%fZ"
 
 
@@ -98,17 +110,29 @@ class ReadInfo(BaseModel):
     records: int = 0
 
 
-@cache
-def _manifest_config() -> dict[str, Any]:
-    text = files("graflo_sources").joinpath("index.manifest.yaml").read_text("utf-8")
-    return yaml.safe_load(text)
+def _column(name: str, kind: PropertyType = PropertyType.STRING) -> Property:
+    return Property(name=name, type=kind)
 
 
 def index_manifest() -> GraphManifest:
-    """The index's manifest, ready to cast with."""
-    manifest = GraphManifest.from_config(_manifest_config())
-    manifest.finish_init()
-    return manifest
+    """The index's manifest: graflo's lake index with this package's columns.
+
+    A run carries its kit version and manifest; a read its connector, the
+    watermark it resumed from, the one it reached and how many records it
+    read. An entry carries its resource, connector and record id; a rendered
+    text has no connector.
+    """
+    return base_index_manifest(
+        activity=[
+            _column("kit_version"),
+            _column("manifest_key"),
+            _column("connector"),
+            _column("since"),
+            _column("high_water"),
+            _column("records", PropertyType.INT),
+        ],
+        entry=[_column("resource"), _column("connector"), _column("record_id")],
+    )
 
 
 def index_config(lake: Lake, installation: str, kit: str) -> GraphTablesConfig:
@@ -147,6 +171,11 @@ def source_record_id(kit: str, resource: str, record_id: str) -> str:
     return f"{kit}:{resource}:{record_id}"
 
 
+def text_resource(resource: str) -> str:
+    """The index resource of the texts rendered from *resource*'s records."""
+    return f"{resource}/{UNITS}"
+
+
 def _iso(value: datetime) -> str:
     return value.astimezone(UTC).isoformat()
 
@@ -176,40 +205,11 @@ def _required_time(value: Any) -> datetime:
 class IndexRun:
     """One run's writes to the index; see :func:`open_run`."""
 
-    def __init__(
-        self,
-        config: GraphTablesConfig,
-        db: Any,
-        run_id: str,
-        held: dict[str, str | None],
-    ) -> None:
-        self.config = config
+    def __init__(self, index: LakeIndex, run_id: str) -> None:
+        self.config = index.config
         self.run_id = run_id
-        self._db = db
+        self._index = index
         self._row: dict[str, Any] = {}
-        #: Per record, the hash of the version the index holds.
-        self._held = held
-        self._manifest = index_manifest()
-
-    def _cast(self, **rows: list[dict[str, Any]]) -> None:
-        """Cast *rows*, per push resource of the index manifest, in one ingestion."""
-        pushed = {name: found for name, found in rows.items() if found}
-        if not pushed:
-            return
-        from graflo import GraphEngine, IngestionParams
-        from graflo.hq.registry_builder import RegistryBuilder
-
-        manifest = self._manifest
-        params = IngestionParams(resources=sorted(pushed))
-        registry = RegistryBuilder(
-            manifest.require_schema(), manifest.require_ingestion_model()
-        ).build(manifest.require_bindings(), params, pushed=pushed)
-        GraphEngine().ingest(
-            manifest=manifest,
-            target_db_config=self.config,
-            ingestion_params=params,
-            data_source_registry=registry,
-        )
 
     def begin(
         self, started_at: datetime, *, kit_version: str, manifest_key: str | None
@@ -222,8 +222,8 @@ class IndexRun:
             "kit_version": kit_version,
             "manifest_key": manifest_key,
         }
-        self._cast(activities=[self._row])
-        self._db.checkpoint_run()
+        self._index.activity(self._row)
+        self._index.commit()
 
     def resume(self, run: RunInfo) -> None:
         """Take up *run*, which stopped part way; nothing is written."""
@@ -233,6 +233,18 @@ class IndexRun:
             "started_at": _iso(run.started_at),
             "kit_version": run.kit_version,
             "manifest_key": run.manifest_key,
+        }
+
+    def held(self, kit: str, resource: str, record_id: str) -> tuple[str, str] | None:
+        """``(hash, address)`` of the record's version the index holds, if any."""
+        return self._index.held(source_record_id(kit, resource, record_id))
+
+    def _step(self, kind: str, name: str, **row: Any) -> dict[str, Any]:
+        return {
+            "activity_id": read_id(self.run_id, name),
+            "activity_kind": kind,
+            PART_OF_FIELD: self.run_id,
+            **row,
         }
 
     def read(
@@ -247,35 +259,69 @@ class IndexRun:
     ) -> None:
         """Record *connector*'s read, whole, with the records it read; commit it.
 
-        A record whose hash the index does not hold yet was generated by this
-        read; one it already holds was only read again.
+        A record whose hash or address the index does not hold yet was
+        generated by this read; one it already holds was only read again.
         """
-        rid = read_id(self.run_id, connector)
-        activity = {
-            "activity_id": rid,
-            "activity_kind": READ,
-            "run_id": self.run_id,
-            "started_at": _iso(started_at),
-            "ended_at": _iso(ended_at),
-            "connector": connector,
-            "since": _mark(since),
-            "high_water": _mark(high_water),
-            "records": len(records),
-        }
+        activity = self._step(
+            READ,
+            connector,
+            started_at=_iso(started_at),
+            ended_at=_iso(ended_at),
+            connector=connector,
+            since=_mark(since),
+            high_water=_mark(high_water),
+            records=len(records),
+        )
+        self._index.record(activity, [_record_row(r) for r in records])
+
+    def held_text(self, kit: str, unit: TextUnit) -> str | None:
+        """The address of *unit*'s text when the index holds it with the same hash."""
+        found = self.held(kit, text_resource(unit.resource), unit.source_record_id)
+        if found is None or found[0] != unit.content_hash:
+            return None
+        return found[1]
+
+    def render(
+        self,
+        kit: str,
+        units: list[TextUnit],
+        *,
+        started_at: datetime,
+        ended_at: datetime,
+    ) -> None:
+        """Record the rendering of *units*' texts, whole; commit it.
+
+        A text whose hash or address the index does not hold yet was generated
+        by this render; one it already holds was only rendered again.
+        """
+        activity = self._step(
+            RENDER,
+            RENDER,
+            started_at=_iso(started_at),
+            ended_at=_iso(ended_at),
+            records=len(units),
+        )
         rows = []
-        for record in records:
-            row = _record_row(record)
-            if self._held.get(row["source_record_id"]) != record.record_hash:
-                row["generated_by"] = rid
-            rows.append(row)
-        self._cast(activities=[activity], records=rows)
-        self._db.checkpoint_run()
-        for row in rows:
-            self._held[row["source_record_id"]] = row["content_hash"]
+        for unit in units:
+            resource = text_resource(unit.resource)
+            rows.append(
+                {
+                    "source_record_id": source_record_id(
+                        kit, resource, unit.source_record_id
+                    ),
+                    "media_type": unit.media_type,
+                    "content_hash": unit.content_hash,
+                    "retrieved_at": _iso(unit.retrieved_at),
+                    "resource": resource,
+                    "record_id": unit.source_record_id,
+                    "lake_key": unit.lake_key,
+                }
+            )
+        self._index.record(activity, rows)
 
     def end(self, ended_at: datetime) -> None:
         """Close the run; the commit happens when :func:`open_run` exits."""
-        self._cast(activities=[{**self._row, "ended_at": _iso(ended_at)}])
+        self._index.activity({**self._row, "ended_at": _iso(ended_at)})
 
 
 def _record_row(record: LandedRecord) -> dict[str, Any]:
@@ -300,39 +346,13 @@ def open_run(config: GraphTablesConfig, run_id: str) -> Generator[IndexRun]:
     Raises:
         graflo.hq.tables.lock.StoreLockedError: Another run holds the store.
     """
-    from graflo.db.manager import write_run
-
-    held = {
-        doc["source_record_id"]: doc.get("content_hash")
-        for doc in _docs(config, SOURCE_RECORD)
-    }
-    with write_run(config, index_manifest().require_schema()) as db:
-        yield IndexRun(config, db, run_id, held)
+    with open_index(config, index_manifest()) as index:
+        yield IndexRun(index, run_id)
 
 
-def _docs(config: GraphTablesConfig, name: str) -> list[dict[str, Any]]:
-    from graflo.db.manager import ConnectionManager
-
-    with ConnectionManager(connection_config=config) as db:
-        return db.fetch_all_docs(name)
-
-
-def _edges(
-    config: GraphTablesConfig, source: str, target: str, relation: str
-) -> list[tuple[dict[str, Any], dict[str, Any]]]:
-    """``(source key, target key)`` per edge: each side's identity fields only."""
-    from graflo.db.manager import ConnectionManager
-
-    with ConnectionManager(connection_config=config) as db:
-        return [(s, t) for s, t, _ in db.fetch_all_edges(source, target, relation)]
-
-
-def _generated(config: GraphTablesConfig) -> dict[str, str]:
-    """Per record, the read that wrote its current version."""
-    return {
-        record["source_record_id"]: activity["activity_id"]
-        for record, activity in _edges(config, SOURCE_RECORD, ACTIVITY, GENERATED_BY)
-    }
+def _record_docs(config: GraphTablesConfig) -> list[dict[str, Any]]:
+    """The landed records the index holds; a rendered text has no connector."""
+    return [doc for doc in entries(config) if doc.get("connector")]
 
 
 def list_runs(config: GraphTablesConfig) -> list[RunInfo]:
@@ -345,7 +365,7 @@ def list_runs(config: GraphTablesConfig) -> list[RunInfo]:
             kit_version=doc.get("kit_version"),
             manifest_key=doc.get("manifest_key"),
         )
-        for doc in _docs(config, ACTIVITY)
+        for doc in activities(config)
         if doc.get("activity_kind") == LAND
     ]
     return sorted(runs, key=lambda r: r.run_id)
@@ -353,10 +373,7 @@ def list_runs(config: GraphTablesConfig) -> list[RunInfo]:
 
 def list_reads(config: GraphTablesConfig, run_id: str | None = None) -> list[ReadInfo]:
     """The connector reads of run *run_id*, or of every run, in run then connector order."""
-    parents = {
-        child["activity_id"]: run["activity_id"]
-        for child, run in _edges(config, ACTIVITY, ACTIVITY, PART_OF)
-    }
+    parents = parts(config)
     reads = [
         ReadInfo(
             run_id=parents[doc["activity_id"]],
@@ -367,7 +384,7 @@ def list_reads(config: GraphTablesConfig, run_id: str | None = None) -> list[Rea
             high_water=doc.get("high_water"),
             records=int(doc.get("records") or 0),
         )
-        for doc in _docs(config, ACTIVITY)
+        for doc in activities(config)
         if doc.get("activity_kind") == READ and doc["activity_id"] in parents
     ]
     if run_id is not None:
@@ -416,10 +433,10 @@ def landed_records(
         if run_id not in started:
             raise UnknownRunError(f"the index has no run {run_id!r}")
     reads = {read_id(r.run_id, r.connector): r.run_id for r in list_reads(config)}
-    generated = _generated(config)
+    writers = generated(config)
     found: list[LandedRecord] = []
-    for doc in _docs(config, SOURCE_RECORD):
-        run_id = reads.get(generated.get(doc["source_record_id"], ""))
+    for doc in _record_docs(config):
+        run_id = reads.get(writers.get(doc["source_record_id"], ""))
         if run_id is None or (wanted is not None and run_id not in wanted):
             continue
         found.append(_landed(doc, installation, kit, started[run_id], written=True))
@@ -439,16 +456,16 @@ def read_records(
         return []
     run = find_run(config, read.run_id)
     rid = read_id(read.run_id, read.connector)
-    generated = {key for key, by in _generated(config).items() if by == rid}
+    wrote = {key for key, by in generated(config).items() if by == rid}
     found = [
         _landed(
             doc,
             installation,
             kit,
             run.started_at,
-            written=doc["source_record_id"] in generated,
+            written=doc["source_record_id"] in wrote,
         )
-        for doc in _docs(config, SOURCE_RECORD)
+        for doc in _record_docs(config)
         if doc.get("connector") == read.connector
         and read.started_at <= _required_time(doc["retrieved_at"]) <= read.ended_at
     ]

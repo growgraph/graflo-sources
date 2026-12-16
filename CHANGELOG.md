@@ -7,6 +7,47 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A watermarked connector that declares `values` or a `parent` resumes from its watermark; the
+  watermark is applied to the connector, so every request it makes carries it.
+
+### Added
+
+- Contributor License Agreement (`CLA.md`) with a `cla` check on pull requests, and pre-commit in
+  CI.
+- `Emulator.snapshot()` and `Emulator.restore()`: save the emulator's state and put it back in
+  place, on a running server too.
+
+## [0.3.0] - 2026-12-16
+
+### Changed
+
+- **Breaking:** needs graflo 2.1.1 (`graflo[bulk]>=2.1.1,<3`).
+- **Breaking:** the lake is graflo's: `graflo_sources.lake` is gone; import `Lake`, `FileLake`,
+  `MemoryLake`, `S3Lake`, `SegmentWriter` and the lake errors from `graflo.lake`.
+- **Breaking:** the run index is graflo's lake index (`graflo.lake.index`) with this package's
+  columns (`index_manifest()`); `index.manifest.yaml` is gone and a read names its run in
+  `isPartOf` only. Indexes written by 0.2 are rebuilt by landing again.
+- **Breaking:** the lake is segmented. A run writes a resource's records in segments
+  (`lake/<installation>/<kit>/<resource>/<run id>/<hash>.zst`, one zstd frame per record), and a
+  record's `lake_key` is an opaque address; lakes written by 0.2 are re-landed.
+- **Breaking:** `Lake.put` and `Lake.exists` are replaced by `put_batch(prefix, payloads)`;
+  `Lake.get_many` reads each segment once. A frame that fails its checksum raises
+  `LakeCorruptionError`.
+- **Breaking:** whether a record version is new is answered by the run index (`IndexRun.held`);
+  `lander.lake_key()` is gone, and `LandedRecord` no longer carries the record (`read_record`,
+  `read_landed`).
+- **Breaking:** `SourceRecordRecord` is `TextUnit`, and an upload's sections are `TextUnit`s
+  (`SectionRecord` is gone); `written_at` and `author_id` may be `None`.
+- **Breaking:** `build_source_records()` takes `run_id`: rendered texts land in segments of the
+  resource's `units` folder and are indexed as the run's `render` activity, so an unchanged text
+  keeps its address and is not written again.
+
+### Added
+
+- `place_texts()`, `landed_documents()`, `read_landed()` and `episodes.read_texts()`.
+
 ## [0.2.0] - 2026-12-15
 
 First release on PyPI.

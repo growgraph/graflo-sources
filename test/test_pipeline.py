@@ -7,12 +7,12 @@ import time
 
 import pytest
 import requests
+from graflo.lake import MemoryLake
 
 from graflo_sources.emulator.state import Faults
 from graflo_sources.emulator.testing import LiveEmulator
 from graflo_sources.episodes import IntegrityError, build_episodes
 from graflo_sources.kit import Kit
-from graflo_sources.lake import MemoryLake
 from graflo_sources.lander import ApiConnection, LandResult, land
 from graflo_sources.records import build_source_records
 
@@ -36,7 +36,7 @@ def _message_ids(result: LandResult) -> set[str]:
     return {r.record_id for r in result.records if r.resource == "messages"}
 
 
-def test_a_pull_lands_every_record_once_under_its_kit_key(
+def test_a_pull_lands_every_record_once_in_segments_of_its_run(
     example_kit: Kit, live_emulator: LiveEmulator
 ) -> None:
     lake = MemoryLake()
@@ -51,9 +51,11 @@ def test_a_pull_lands_every_record_once_under_its_kit_key(
     assert _message_ids(result) == {
         f"C20{c}:M{i}" for c, i in [(0, 1), (0, 2), (0, 3), (1, 4), (1, 5), (2, 6)]
     }
-    assert result.written == len(result.records) == len(lake.objects)
+    assert result.written == len(result.records)
+    # one segment per connector, under the run
+    assert len(lake.objects) == 3
+    assert all(f"/{result.run_id}/" in key for key in lake.objects)
     first = by_resource["messages"][0]
-    assert first.lake_key.startswith(f"lake/{INSTALLATION}/example/messages/C200:M1/")
     assert json.loads(lake.get(first.lake_key))["id"] == "M1"
     assert first.retrieved_at == live_emulator.emulator.now()
     assert result.high_water == {"example_messages": "2026-03-02T08:40:00.000000Z"}
@@ -103,8 +105,11 @@ def test_time_passing_lands_new_and_edited_messages_only(
     )
     assert _message_ids(later) == {"C202:M6", "C200:M7", "C201:M8"}
     assert all(r.written for r in later.records)
-    m6_versions = [k for k in lake.objects if "/messages/C202:M6/" in k]
-    assert len(m6_versions) == 2  # the edit lands beside the original
+    (before,) = [r for r in first.records if r.record_id == "C202:M6"]
+    (after,) = [r for r in later.records if r.record_id == "C202:M6"]
+    # the edit lands in the later run's segment; the original stays readable
+    assert before.lake_key != after.lake_key
+    assert lake.get(before.lake_key) != lake.get(after.lake_key)
     assert later.high_water["example_messages"] == "2026-03-02T09:45:00.000000Z"
 
 
@@ -157,7 +162,11 @@ def test_source_records_point_into_the_lake_and_carry_container_and_thread(
     lake = MemoryLake()
     landed = _land(example_kit, live_emulator, lake, "emu-ada")
     result = build_source_records(
-        landed.records, example_kit.texts, lake, base_url="https://chat.example"
+        landed.records,
+        example_kit.texts,
+        lake,
+        base_url="https://chat.example",
+        run_id="run-1",
     )
     assert result.skipped == []
     records = {r.source_record_id: r for r in result.records}
@@ -186,7 +195,9 @@ def test_source_records_land_through_the_kit_push_resource(
 ) -> None:
     lake = MemoryLake()
     landed = _land(example_kit, live_emulator, lake, "emu-ada")
-    record = build_source_records(landed.records, example_kit.texts, lake).records[0]
+    record = build_source_records(
+        landed.records, example_kit.texts, lake, run_id="run-1"
+    ).records[0]
     resource = (
         example_kit.manifest()
         .require_ingestion_model()
@@ -205,7 +216,9 @@ def test_episodes_carry_the_threads_earlier_units_as_context(
 ) -> None:
     lake = MemoryLake()
     landed = _land(example_kit, live_emulator, lake, "emu-ada")
-    records = build_source_records(landed.records, example_kit.texts, lake).records
+    records = build_source_records(
+        landed.records, example_kit.texts, lake, run_id="run-1"
+    ).records
     episodes = {e.source_id: e for e in build_episodes(records, lake, context_window=1)}
     m3 = episodes["example:C200:M3"]
     assert m3.text == "Swapped the unit, logged under OPS-115."
@@ -237,7 +250,7 @@ def test_an_edited_unit_is_cast_from_its_latest_version(
         resources=["messages"],
     )
     records = build_source_records(
-        [*first.records, *later.records], example_kit.texts, lake
+        [*first.records, *later.records], example_kit.texts, lake, run_id="run-1"
     ).records
     # one record per unit: the version read last
     assert len([r for r in records if r.source_record_id == "example:C202:M6"]) == 1
@@ -252,11 +265,13 @@ def test_a_text_that_no_longer_matches_its_hash_is_refused(
 ) -> None:
     lake = MemoryLake()
     landed = _land(example_kit, live_emulator, lake, "emu-ada")
-    records = build_source_records(landed.records, example_kit.texts, lake).records
-    tampered = records[0]
-    data = json.loads(lake.objects[tampered.lake_key])
+    records = build_source_records(
+        landed.records, example_kit.texts, lake, run_id="run-1"
+    ).records
+    data = json.loads(lake.get(records[0].lake_key))
     data["text"] = "something else"
-    lake.objects[tampered.lake_key] = json.dumps(data).encode()
+    (address,) = lake.put_batch("lake/tampered", [json.dumps(data).encode()])
+    tampered = records[0].model_copy(update={"lake_key": address})
     with pytest.raises(IntegrityError):
         build_episodes([tampered], lake)
 

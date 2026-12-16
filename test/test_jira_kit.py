@@ -14,17 +14,23 @@ import pytest
 import requests
 from click.testing import CliRunner
 from graflo.architecture.contract.bindings import APIConnector
+from graflo.lake import FileLake, MemoryLake
 
 from graflo_sources.cli import main
 from graflo_sources.emulator.app import create_app
 from graflo_sources.emulator.testing import LiveEmulator
 from graflo_sources.emulator.testing import live_emulator as serve
 from graflo_sources.emulator.world import World, load_world
-from graflo_sources.episodes import build_episodes
+from graflo_sources.episodes import build_episodes, read_text
 from graflo_sources.index import index_config, landed_records
 from graflo_sources.kit import Kit, check_kit, load_kit
-from graflo_sources.lake import FileLake, MemoryLake
-from graflo_sources.lander import ApiConnection, LandResult, land, landed_document
+from graflo_sources.lander import (
+    ApiConnection,
+    LandResult,
+    land,
+    landed_document,
+    read_record,
+)
 from graflo_sources.records import build_source_records, record_containers
 
 from .conftest import KITS, Landing
@@ -65,7 +71,7 @@ def shared_ada() -> Iterator[Landing]:
     """The access world landed once as Ada, for the tests that only read it."""
     with serve(create_app(load_world(WORLDS / "access.yaml"))) as live:
         lake = MemoryLake()
-        yield Landing(
+        yield Landing.of(
             live, _land(load_kit(KITS / "jira"), live, lake, "jira-emu-ada"), lake
         )
 
@@ -118,7 +124,9 @@ def test_a_site_admin_lands_issues_comments_roles_and_grants(ada: Landing) -> No
         f"{SEC7}:10305",
     }
     assert f"{SEC}:10101" in _ids(result, "roles")
-    actors = [r.record for r in result.records if r.resource == "role_actors"]
+    actors = [
+        read_record(ada.lake, r) for r in result.records if r.resource == "role_actors"
+    ]
     assert {
         a["actorUser"]["accountId"]
         for a in actors
@@ -129,28 +137,35 @@ def test_a_site_admin_lands_issues_comments_roles_and_grants(ada: Landing) -> No
         for a in actors
         if a and a["role"] == 10101 and "actorGroup" in a
     } == {"security-team"}
-    grants = [r.record for r in result.records if r.resource == "permission_grants"]
+    grants = [
+        read_record(ada.lake, r)
+        for r in result.records
+        if r.resource == "permission_grants"
+    ]
     assert {
         (g["project"], g["holder"]["type"])
         for g in grants
         if g and g["permission"] == "BROWSE_PROJECTS"
     } == {(SUP, "applicationRole"), (SUP, "projectRole"), (SEC, "projectRole")}
     # comment rows carry the issue id and project id they were fetched with
-    comment = next(r.record for r in result.records if r.resource == "comments")
-    assert comment is not None and {"issue", "project"} <= set(comment)
+    comment = next(
+        read_record(ada.lake, r) for r in result.records if r.resource == "comments"
+    )
+    assert {"issue", "project"} <= set(comment)
     assert result.high_water == {"jira_issues": "2026-10-15T15:34:00.000+0000"}
 
 
 def test_a_re_pull_from_the_watermark_lands_only_the_changed_issue(
-    jira_kit: Kit, live_emulator: LiveEmulator
+    jira_kit: Kit, ada: Landing
 ) -> None:
-    lake = MemoryLake()
-    first = _land(jira_kit, live_emulator, lake, "jira-emu-ada")
-    first_units = build_source_records(first.records, jira_kit.texts, lake).records
-    live_emulator.emulator.advance(2 * 3600)  # past the correcting comment
+    live, first, lake = ada.live, ada.result, ada.lake
+    first_units = build_source_records(
+        first.records, jira_kit.texts, lake, run_id="run-1"
+    ).records
+    live.emulator.advance(2 * 3600)  # past the correcting comment
     since = {"jira_issues": first.high_water["jira_issues"]}  # as printed
     held = set(lake.objects)
-    again = _land(jira_kit, live_emulator, lake, "jira-emu-ada", since=since)
+    again = _land(jira_kit, live, lake, "jira-emu-ada", since=since)
     # the search returns the issues updated since the mark's minute
     assert _ids(again, "issues") == {SUP42, SUP47}
     assert _ids(again, "issues", written=True) == {SUP42}
@@ -158,24 +173,23 @@ def test_a_re_pull_from_the_watermark_lands_only_the_changed_issue(
     assert again.high_water == {"jira_issues": "2026-10-16T10:30:00.000+0000"}
 
     changed = [r for r in again.records if r.written]
-    units = build_source_records(changed, jira_kit.texts, lake).records
+    units = build_source_records(changed, jira_kit.texts, lake, run_id="run-1").records
     assert {u.source_record_id for u in units} == {
         "jira:10042#symptom",
         "jira:10042#site",
         "jira:10042#next-steps",
         "jira:10042:10303",
     }
-    # an unchanged description lands on the keys it has; the comment is new
-    before = {u.source_record_id: u.lake_key for u in first_units}
+    # an unchanged description keeps its texts; the comment is new
+    before = {u.source_record_id: u.content_hash for u in first_units}
     assert all(
-        u.lake_key == before[u.source_record_id]
+        u.content_hash == before[u.source_record_id]
         for u in units
         if "#" in u.source_record_id
     )
-    new = set(lake.objects) - held
-    assert {
-        k.rsplit("/", 1)[0].split("/units/")[-1] for k in new if "/units/" in k
-    } == {"comment/jira:10042:10303/0"}
+    assert "jira:10042:10303" not in before
+    assert all(read_text(lake, u) for u in units)
+    assert set(lake.objects) > held
 
 
 def test_the_printed_mark_resumes_as_a_jql_minute(
@@ -244,7 +258,9 @@ def test_source_records_carry_sections_permalinks_containers_and_person_keys(
     lake = ada.lake
     landed = ada.result
     site = f"{ada.live.base_url}/jira"
-    result = build_source_records(landed.records, jira_kit.texts, lake, base_url=site)
+    result = build_source_records(
+        landed.records, jira_kit.texts, lake, base_url=site, run_id="run-1"
+    )
     # restricted text is emitted, under its native container
     assert result.skipped == []
     records = {r.source_record_id: r for r in result.records}
@@ -320,7 +336,9 @@ def test_records_and_issues_land_on_the_persons_agent(
     model = jira_kit.manifest().require_ingestion_model()
     record = next(
         r
-        for r in build_source_records(landed.records, jira_kit.texts, lake).records
+        for r in build_source_records(
+            landed.records, jira_kit.texts, lake, run_id="run-1"
+        ).records
         if r.source_record_id == "jira:10047:10304"
     )
     entities = (
@@ -339,11 +357,10 @@ def test_records_and_issues_land_on_the_persons_agent(
     assert props == {"role": "author"}
 
     issue = next(
-        r.record
+        read_record(lake, r)
         for r in landed.records
         if r.resource == "issues" and r.record_id == SUP47
     )
-    assert issue is not None
     cast = model.fetch_resource("issues").cast_document(issue).entities
     assert {
         "key": "SUP-47",
@@ -369,17 +386,15 @@ def test_records_and_issues_land_on_the_persons_agent(
         ("Issue", "Issue", "duplicates")
     ]
     target = next(
-        r.record
+        read_record(lake, r)
         for r in landed.records
         if r.resource == "issues" and r.record_id == SUP42
     )
-    assert target is not None
     held = model.fetch_resource("issues").cast_document(target).entities
     assert not [k for k in held if isinstance(k, tuple) and k[1] == "Issue"]
     assert {i["key"]: i["status"] for i in held["Issue"]} == {"SUP-42": "In Progress"}
 
-    user = next(r.record for r in landed.records if r.resource == "users")
-    assert user is not None
+    user = next(read_record(lake, r) for r in landed.records if r.resource == "users")
     (person,) = model.fetch_resource("users").cast_document(user).entities["Agent"]
     assert person["agent_id"] == person["email"] == user["emailAddress"]
     assert person["atlassian_id"] == user["accountId"]
@@ -390,13 +405,15 @@ def test_every_record_is_about_its_issue_and_its_episode_knows_it(
 ) -> None:
     lake = ada.lake
     landed = ada.result
-    records = build_source_records(landed.records, jira_kit.texts, lake).records
+    records = build_source_records(
+        landed.records, jira_kit.texts, lake, run_id="run-1"
+    ).records
     model = jira_kit.manifest().require_ingestion_model()
     resource = model.fetch_resource("source_records")
     issues = {
-        r.record_id: r.record["key"]
+        r.record_id: read_record(lake, r)["key"]
         for r in landed.records
-        if r.resource == "issues" and r.record is not None
+        if r.resource == "issues"
     }
     assert records
     for record in records:
@@ -463,7 +480,9 @@ def test_episodes_carry_the_issues_earlier_text_and_the_later_correction(
     lake = MemoryLake()
     live_emulator.emulator.advance(2 * 3600)
     landed = _land(jira_kit, live_emulator, lake, "jira-emu-ada")
-    records = build_source_records(landed.records, jira_kit.texts, lake).records
+    records = build_source_records(
+        landed.records, jira_kit.texts, lake, run_id="run-1"
+    ).records
     episodes = {e.source_id: e for e in build_episodes(records, lake, context_window=5)}
     correction = episodes["jira:10042:10303"]
     assert correction.text.startswith("Correction to my earlier comment")
@@ -607,7 +626,9 @@ def test_restricted_records_land_with_their_container_fields(
     model = jira_kit.manifest().require_ingestion_model()
     record = next(
         r
-        for r in build_source_records(landed.records, jira_kit.texts, lake).records
+        for r in build_source_records(
+            landed.records, jira_kit.texts, lake, run_id="run-1"
+        ).records
         if r.source_record_id == "jira:10042:10306"
     )
     entities = (
@@ -625,6 +646,7 @@ def test_restricted_records_land_with_their_container_fields(
         "visibility_type": "role",
         "visibility_id": "10002",
     }
+    assert record.written_at is not None
     assert source["written_at"] == datetime.fromisoformat(record.written_at)
     assert "zone_key" not in source
 
@@ -736,10 +758,14 @@ def test_a_moved_issue_keeps_its_ids(jira_kit: Kit) -> None:
     with serve(create_app(World.model_validate(raw))) as live:
         lake = MemoryLake()
         before = _land(jira_kit, live, lake, "jira-emu-ada")
-        units = build_source_records(before.records, jira_kit.texts, lake).records
+        units = build_source_records(
+            before.records, jira_kit.texts, lake, run_id="run-1"
+        ).records
         live.emulator.advance(4 * 3600)
         after = _land(jira_kit, live, lake, "jira-emu-ada")
-        moved = build_source_records(after.records, jira_kit.texts, lake).records
+        moved = build_source_records(
+            after.records, jira_kit.texts, lake, run_id="run-1"
+        ).records
     assert _ids(after, "issues") == _ids(before, "issues")
     old = {u.source_record_id: u for u in units if u.thread_id == "jira:10047"}
     new = {u.source_record_id: u for u in moved if u.thread_id == "jira:10047"}
@@ -752,7 +778,11 @@ def test_a_moved_issue_keeps_its_ids(jira_kit: Kit) -> None:
         (u.container["project_id"], u.container["security_level_id"])
         for u in new.values()
     } == {(SEC, "")}
-    issue = next(r.record for r in after.records if r.record_id == SUP47 and r.record)
+    issue = next(
+        read_record(lake, r)
+        for r in after.records
+        if r.resource == "issues" and r.record_id == SUP47
+    )
     cast = jira_kit.manifest().require_ingestion_model().fetch_resource("issues")
     (vertex,) = [v for v in cast.cast_document(issue).entities["Issue"] if "key" in v]
     assert (vertex["issue_id"], vertex["key"], vertex["project_id"]) == (
@@ -842,7 +872,9 @@ def test_a_moved_or_re_levelled_issue_re_lands_with_its_new_container(
     for order in (combined, list(reversed(combined))):
         records = {
             r.source_record_id: r
-            for r in build_source_records(order, jira_kit.texts, lake).records
+            for r in build_source_records(
+                order, jira_kit.texts, lake, run_id="run-1"
+            ).records
         }
         assert records["jira:10047:10304"].container["project_id"] == SEC
         assert records["jira:10047#_top"].container["project_id"] == SEC
@@ -887,7 +919,9 @@ def test_each_issue_comment_and_project_record_has_its_container(
         "visibility_id": "10002",
     }
     # each agrees with the SourceRecords built from the same record
-    built = build_source_records(landed.records, jira_kit.texts, lake).records
+    built = build_source_records(
+        landed.records, jira_kit.texts, lake, run_id="run-1"
+    ).records
     for record in built:
         issue, _, rest = record.source_record_id.removeprefix("jira:").partition(":")
         ref = (

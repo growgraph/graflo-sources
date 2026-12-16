@@ -31,9 +31,9 @@ directory.
 
 - **Kits as data**: GraFlo manifests for a provider's records and access data, and a `texts.yaml`
   naming the text units inside them. A new provider is a new kit, not new code.
-- **An immutable lake**: every record lands once, by content hash, in a directory or an S3 bucket;
-  each run is indexed beside the records, so a stopped run resumes and the next starts from the
-  last mark.
+- **An immutable lake**: every record version lands once, in compressed segments, in a directory
+  or an S3 bucket; each run is indexed beside the records, so a stopped run resumes and the next
+  starts from the last mark.
 - **Source records and episodes**: one record per text unit, with permalink, author, thread,
   native access container and subject; episodes add earlier units of the thread as context.
 - **An emulator**: Slack, Jira and a generic façade over one world file, with each provider's own
@@ -64,7 +64,7 @@ uv run graflo-sources episodes --lake ./lake --records records.jsonl --context-w
 
 ```
 kits/<provider>/          pack format 1.0: pack.yaml, manifests/, texts.yaml, connections/, sources/
-graflo_sources/           lander, lake, run index, SourceRecord records, episodes, CLI
+graflo_sources/           lander, run index, SourceRecord records, episodes, CLI
 graflo_sources/emulator/  provider façades over one world file (extra `emulator`)
 ```
 
@@ -72,11 +72,14 @@ graflo_sources/emulator/  provider façades over one world file (extra `emulator
 
 ```bash
 uv sync --group dev --extra emulator   # GraFlo from ../graflo; add --no-sources for PyPI
-uv run pytest -n auto                  # one worker per core; --run-s3 adds the live S3 lake test
+uv run pytest -n auto                  # one worker per core
 uv run ty check graflo_sources test
 ```
 
 See [Contributing](https://growgraph.github.io/graflo-sources/contributing/).
+Contributors accept the
+[Contributor License Agreement](https://github.com/growgraph/graflo-sources/blob/main/CLA.md)
+once, by commenting on their first pull request.
 
 ## License
 

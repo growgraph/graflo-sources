@@ -7,6 +7,7 @@ same clock, the same permission world and the same writes.
 
 from __future__ import annotations
 
+import copy
 import json
 import math
 import secrets
@@ -174,6 +175,19 @@ def deliver_http(url: str, body: bytes, headers: dict[str, str]) -> int:
         return exc.code
 
 
+class EmulatorSnapshot:
+    """An emulator's mutable state at one moment, from :meth:`Emulator.snapshot`."""
+
+    __slots__ = ("_state",)
+
+    def __init__(self, state: dict[str, Any]) -> None:
+        self._state = state
+
+
+#: What a snapshot leaves out: what the emulator was built with, and its lock.
+_NOT_STATE = frozenset({"world", "deliver", "lock"})
+
+
 class Emulator:
     """All mutable emulator state, behind one lock.
 
@@ -204,6 +218,26 @@ class Emulator:
         self.subscriptions: list[Subscription] = []
         self.deliveries: list[Delivery] = []
         self._rate: dict[tuple[str, str], tuple[float, int]] = {}
+
+    # --- snapshots ---------------------------------------------------------
+
+    def snapshot(self) -> EmulatorSnapshot:
+        """Its state now: clock, tokens, apps, faults, writes, posts and deliveries."""
+        with self.lock:
+            return EmulatorSnapshot(
+                copy.deepcopy(
+                    {k: v for k, v in vars(self).items() if k not in _NOT_STATE}
+                )
+            )
+
+    def restore(self, snapshot: EmulatorSnapshot) -> None:
+        """Put back the state of *snapshot*, in place: a served app serves it at once.
+
+        The snapshot is kept as it was, so it can be restored again.
+        """
+        with self.lock:
+            for name, value in copy.deepcopy(snapshot._state).items():
+                setattr(self, name, value)
 
     # --- clock -------------------------------------------------------------
 

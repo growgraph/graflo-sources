@@ -6,7 +6,7 @@ graflo-sources needs Python 3.12 or later.
 pip install graflo-sources
 ```
 
-It installs GraFlo with its `bulk` extra (DuckDB, for the run index) and no
+It installs GraFlo with its `bulk` extra (zstandard and DuckDB, for the lake and its index) and no
 database driver. Two extras add the rest:
 
 | Extra | Adds | For |

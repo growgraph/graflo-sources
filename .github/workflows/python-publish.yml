@@ -35,7 +35,21 @@ jobs:
                   echo "::error::Release tag ${GITHUB_REF_NAME} does not match pyproject version ${project_version}"
                   exit 1
                 fi
+        # A version already on PyPI (uploaded by hand) is not uploaded again.
+        -   name: Check whether the version is on PyPI
+            id: pypi
+            run: |
+                version="$(uv version --short)"
+                status="$(curl -s -o /dev/null -w '%{http_code}' "https://pypi.org/pypi/graflo-sources/${version}/json")"
+                case "${status}" in
+                  200) echo "::notice::graflo-sources ${version} is already on PyPI; nothing to upload"
+                       echo "exists=true" >> "$GITHUB_OUTPUT" ;;
+                  404) echo "exists=false" >> "$GITHUB_OUTPUT" ;;
+                  *)   echo "::error::PyPI answered ${status} for graflo-sources ${version}"
+                       exit 1 ;;
+                esac
         -   name: Build and publish
+            if: steps.pypi.outputs.exists == 'false'
             run: |
                 uv build --no-sources
                 uv publish

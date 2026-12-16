@@ -34,6 +34,7 @@ from pathlib import Path
 from typing import Any, TextIO
 
 import click
+from graflo.lake import FileLake, Lake, S3Lake
 from pydantic import BaseModel
 
 from .episodes import build_episodes
@@ -45,9 +46,8 @@ from .index import (
     since_last,
 )
 from .kit import KitError, check_kit, load_kit, resolve_kit, shipped_kits
-from .lake import FileLake, Lake, S3Lake
 from .lander import ApiConnection, api_connectors, land
-from .records import SourceRecordRecord, build_source_records
+from .records import TextUnit, build_source_records
 
 
 def _read_jsonl(path: Path) -> Iterator[dict[str, Any]]:
@@ -293,22 +293,29 @@ def records_command(
 ) -> None:
     """Emit one SourceRecord record per text unit of the indexed records.
 
-    The rendered text of HTML, Markdown and sectioned units is written to the lake.
+    The rendered text of HTML, Markdown and sectioned units is placed in the
+    lake as part of the latest run named, or the latest run with ``--all``.
     """
     if every == bool(runs):
         raise click.UsageError("give --run RUN (one or more) or --all")
     kit = load_kit(kit_dir)
     lake = open_lake(lake_url, must_exist=True)
+    config = index_config(lake, installation, kit.name)
     try:
         landed = landed_records(
-            index_config(lake, installation, kit.name),
+            config,
             installation=installation,
             kit=kit.name,
             runs=None if every else runs,
         )
     except UnknownRunError as exc:
         raise click.UsageError(str(exc)) from None
-    result = build_source_records(landed, kit.texts, lake, base_url=base_url)
+    if not landed:
+        return
+    run_id = max(runs) if runs else max(run.run_id for run in list_runs(config))
+    result = build_source_records(
+        landed, kit.texts, lake, run_id=run_id, base_url=base_url
+    )
     _write_jsonl(result.records, out)
     for skipped in result.skipped:
         click.echo(
@@ -334,9 +341,7 @@ def episodes_command(
     lake_url: str, records_file: Path, context_window: int, out: TextIO
 ) -> None:
     """Build episodes from SourceRecord records, reading text from the lake."""
-    records = [
-        SourceRecordRecord.model_validate(row) for row in _read_jsonl(records_file)
-    ]
+    records = [TextUnit.model_validate(row) for row in _read_jsonl(records_file)]
     episodes = build_episodes(
         records, open_lake(lake_url, must_exist=True), context_window=context_window
     )

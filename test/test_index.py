@@ -9,7 +9,8 @@ from typing import Any
 
 import pytest
 from graflo.architecture.evolution.aspects.provenance import plan_provenance
-from graflo.connections.sources import FilesConnConfig, S3ConnConfig
+from graflo.lake import FileLake, MemoryLake
+from graflo.lake.index import index_manifest as base_index_manifest
 
 from graflo_sources import lander
 from graflo_sources.emulator.testing import LiveEmulator
@@ -24,11 +25,9 @@ from graflo_sources.index import (
     since_last,
 )
 from graflo_sources.kit import Kit
-from graflo_sources.lake import FileLake, MemoryLake, S3Lake
 from graflo_sources.lander import ApiConnection, LandError, LandResult, land
 
 from .conftest import INSTALLATION
-from .test_lake import FakeS3
 
 
 def _land(kit: Kit, live: LiveEmulator, lake: Any, **kwargs: Any) -> LandResult:
@@ -42,8 +41,8 @@ def _land(kit: Kit, live: LiveEmulator, lake: Any, **kwargs: Any) -> LandResult:
     )
 
 
-def test_the_index_manifest_carries_the_provenance_vocabulary() -> None:
-    assert plan_provenance(index_manifest()) == []
+def test_the_index_columns_leave_the_provenance_vocabulary_as_it_is() -> None:
+    assert plan_provenance(index_manifest()) == plan_provenance(base_index_manifest())
 
 
 def test_a_run_is_indexed_with_a_read_per_connector(
@@ -111,12 +110,13 @@ def test_since_last_is_each_connectors_newest_whole_read(
 
 
 def _failing_on(*resources: str) -> Callable[..., Any]:
-    land_one = lander._land_one
+    land_connector = lander._land_connector
 
-    def fail(lake: Any, kit: Kit, installation: str, name: str, *args: Any) -> Any:
-        if name in resources:
-            raise RuntimeError(f"the provider went away reading {name}")
-        return land_one(lake, kit, installation, name, *args)
+    def fail(*args: Any) -> Any:
+        resource = args[5]
+        if resource in resources:
+            raise RuntimeError(f"the provider went away reading {resource}")
+        return land_connector(*args)
 
     return fail
 
@@ -129,7 +129,7 @@ def test_a_stopped_run_resumes_past_the_connectors_it_read_whole(
     lake = MemoryLake()
     config = index_config(lake, INSTALLATION, "example")
     whole = _land(example_kit, live_emulator, MemoryLake())
-    monkeypatch.setattr(lander, "_land_one", _failing_on("messages"))
+    monkeypatch.setattr(lander, "_land_connector", _failing_on("messages"))
     with pytest.raises(RuntimeError, match="went away") as stopped:
         _land(example_kit, live_emulator, lake)
     (run,) = list_runs(config)
@@ -141,7 +141,7 @@ def test_a_stopped_run_resumes_past_the_connectors_it_read_whole(
     ]
     # The resumed run reads only what the stopped one did not read whole.
     monkeypatch.undo()
-    monkeypatch.setattr(lander, "_land_one", _failing_on("people", "containers"))
+    monkeypatch.setattr(lander, "_land_connector", _failing_on("people", "containers"))
     resumed = _land(example_kit, live_emulator, lake, resume=run.run_id)
     monkeypatch.undo()
 
@@ -164,34 +164,3 @@ def test_two_runs_at_one_instant_get_two_ids() -> None:
     assert first.startswith("20260302T080000000000Z-")
     assert make_run_id(INSTALLATION, "example", at) == first
     assert make_run_id(INSTALLATION, "example", at, [first]) not in {first}
-
-
-def test_each_lake_says_where_its_stores_live(tmp_path: Path) -> None:
-    assert FileLake(tmp_path).tables_root("runs/a/b") == tmp_path / "runs" / "a" / "b"
-    memory = MemoryLake()
-    root = memory.tables_root("runs/a/b")
-    assert root.parts[-3:] == ("runs", "a", "b")
-    with pytest.raises(ValueError):
-        memory.tables_root("../escape")
-
-    bare = S3Lake(FakeS3(), "lakes", "acme")
-    assert bare.tables_root("runs/a/b") == FilesConnConfig(
-        root="s3://lakes/acme/runs/a/b"
-    )
-    configured = S3Lake(
-        FakeS3(),
-        "lakes",
-        config=S3ConnConfig(
-            bucket="lakes",
-            endpoint_url="http://127.0.0.1:8333",
-            region="us-east-1",
-            aws_access_key_id="fixture",
-            aws_secret_access_key="fixture",
-        ),
-    )
-    store = configured.tables_root("runs/a/b")
-    assert (store.root, store.endpoint_url, store.access_key_id) == (
-        "s3://lakes/runs/a/b",
-        "http://127.0.0.1:8333",
-        "fixture",
-    )

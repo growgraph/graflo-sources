@@ -1,0 +1,48 @@
+name: pre-commit
+
+on:
+    pull_request:
+    push:
+        branches: [main]
+
+concurrency:
+    group: pre-commit-${{ github.workflow }}-${{ github.ref }}
+    cancel-in-progress: true
+
+permissions:
+    contents: read
+
+# GraFlo from PyPI, not the sibling checkout development uses; the ty hook's
+# `uv run --frozen` reads this too.
+env:
+    UV_NO_SOURCES: '1'
+
+jobs:
+    pre-commit:
+        runs-on: ubuntu-latest
+        steps:
+        -   uses: actions/checkout@v7
+
+        -   name: Install uv
+            uses: astral-sh/setup-uv@v10.3.0
+            with:
+                version: "0.12.21"
+                python-version: "3.13"
+                enable-cache: true
+
+        -   name: Cache pre-commit
+            uses: actions/cache@v6
+            with:
+                path: ~/.cache/pre-commit
+                key: pre-commit-${{ runner.os }}-${{ hashFiles('.pre-commit-config.yaml') }}
+
+        -   name: Install dependencies (dev and emulator, for the ty hook)
+            run: uv sync --group dev --extra emulator
+
+        -   name: Run pre-commit
+            run: uv run pre-commit run --all-files
+
+        -   name: Print diff on failure
+            if: failure()
+            run: |
+                git diff

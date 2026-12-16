@@ -14,11 +14,11 @@ import json
 from collections.abc import Iterable
 from typing import Any
 
+from graflo.lake import Lake
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from .lake import Lake
 from .paths import resolve_pointer
-from .records import JsonScalar, KeyValue, SourceRecordRecord, text_hash
+from .records import JsonScalar, KeyValue, TextUnit, text_hash
 
 #: The most known entities one episode carries.
 MAX_KNOWN = 8
@@ -93,16 +93,30 @@ class Episode(BaseModel):
         return self
 
 
-def read_text(lake: Lake, record: SourceRecordRecord) -> str:
+def read_text(lake: Lake, record: TextUnit) -> str:
     """The unit's text, read from the lake and checked against its hash.
 
-    An empty ``lake_pointer`` names a whole object holding the text (a rendered
-    unit); any other points into a landed JSON record.
+    An empty ``lake_pointer`` names a whole payload holding the text (a
+    rendered unit); any other points into a landed JSON record.
 
     Raises:
         IntegrityError: The text is missing or its hash differs.
     """
-    data = lake.get(record.lake_key)
+    return _text(record, lake.get(record.lake_key))
+
+
+def read_texts(lake: Lake, records: Iterable[TextUnit]) -> list[str]:
+    """:func:`read_text` of each record, in order; each segment read once.
+
+    Raises:
+        IntegrityError: A text is missing or its hash differs.
+    """
+    records = list(records)
+    payloads = lake.get_many(record.lake_key for record in records)
+    return [_text(r, data) for r, data in zip(records, payloads, strict=True)]
+
+
+def _text(record: TextUnit, data: bytes) -> str:
     text: Any
     if record.lake_pointer == "":
         try:
@@ -123,7 +137,7 @@ def read_text(lake: Lake, record: SourceRecordRecord) -> str:
     return text
 
 
-def _metadata(record: SourceRecordRecord) -> dict[str, JsonScalar]:
+def _metadata(record: TextUnit) -> dict[str, JsonScalar]:
     return {
         **record.metadata,
         "author_id": record.author_id,
@@ -135,7 +149,7 @@ def _metadata(record: SourceRecordRecord) -> dict[str, JsonScalar]:
     }
 
 
-def _known(record: SourceRecordRecord) -> list[KnownEntity]:
+def _known(record: TextUnit) -> list[KnownEntity]:
     subject = record.subject
     if subject is None:
         return []
@@ -150,7 +164,7 @@ def _known(record: SourceRecordRecord) -> list[KnownEntity]:
 
 
 def build_episodes(
-    records: Iterable[SourceRecordRecord],
+    records: Iterable[TextUnit],
     lake: Lake,
     *,
     context_window: int = 0,
@@ -170,23 +184,34 @@ def build_episodes(
     """
     if context_window < 0:
         raise ValueError("context_window must be zero or more")
-    latest: dict[str, SourceRecordRecord] = {}
+    latest: dict[str, TextUnit] = {}
     for record in records:
         held = latest.get(record.source_record_id)
         if held is None or record.retrieved_at >= held.retrieved_at:
             latest[record.source_record_id] = record
 
-    threads: dict[str, list[SourceRecordRecord]] = {}
+    threads: dict[str, list[TextUnit]] = {}
     for record in latest.values():
         threads.setdefault(record.thread_id, []).append(record)
 
-    episodes: list[Episode] = []
-    for thread_id in sorted(threads):
-        units = sorted(
+    ordered = {
+        thread_id: sorted(
             threads[thread_id],
-            key=lambda r: (r.written_at, r.section_index, r.source_record_id),
+            key=lambda r: (r.written_at or "", r.section_index, r.source_record_id),
         )
-        texts = [read_text(lake, unit) for unit in units]
+        for thread_id in sorted(threads)
+    }
+    every = [unit for units in ordered.values() for unit in units]
+    read = dict(
+        zip(
+            (unit.source_record_id for unit in every),
+            read_texts(lake, every),
+            strict=True,
+        )
+    )
+    episodes: list[Episode] = []
+    for units in ordered.values():
+        texts = [read[unit.source_record_id] for unit in units]
         for index, unit in enumerate(units):
             earlier = [
                 ContextItem(source_id=units[j].source_record_id, text=texts[j])

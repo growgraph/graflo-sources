@@ -57,7 +57,7 @@ clock and signed webhooks, so a kit is tested end to end, offline.
 provider API ──► kit (manifests + texts.yaml)
                    │  land: GraFlo's API connectors
                    ▼
-                 lake (records by content hash) + run index
+                 lake (record versions in segments) + run index
                    │  records: one per text unit
                    ▼
                  source records ──► your GraFlo manifest ──► graph

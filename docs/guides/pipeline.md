@@ -6,15 +6,21 @@ What do land, index, records and episodes write, and how does a run resume?
 
 `land()` (`graflo_sources.lander`) runs a kit manifest's `APIConnector`s through
 GraFlo's `APIDataSource` (paging, retries, `ok: false` bodies, watermark, one
-request per parent record) and writes each record once to the lake, as canonical
-JSON, under
+request per parent record) and writes each record version once to the lake, as
+canonical JSON, in segments:
 
-```text title="Where a landed record lives"
-lake/<installation>/<kit>/<resource>/<record id>/<content hash>.json
+```text title="Where a run's records live"
+lake/<installation>/<kit>/<resource>/<run id>/<segment hash>.zst
 ```
 
-An unchanged record writes nothing; an edited one lands beside its earlier
-version. The result carries each connector's new high-water mark, never older
+A segment holds up to 1000 records or 8 MiB, one zstd frame per record, and is
+named by the hash of its bytes. A record's address, `lake_key`, is the segment key
+and `#<offset>+<length>`. Treat it as opaque: keep it, read it back with
+`Lake.get`, or with `Lake.get_many`, which reads each segment once.
+
+Whether a version is new is answered by the run index: an unchanged record writes
+nothing and keeps its address; an edited one lands in this run's segment, and its
+earlier version stays where it was. The result carries each connector's new high-water mark, never older
 than the `since` it resumed from; pass it back as `since` on the next run. A
 child connector's watermark applies to its own requests: its parent is read
 whole.
@@ -25,17 +31,18 @@ it, plus `seen_at`, that time as ISO 8601 UTC.
 
 ## 2. Index
 
-Each run is cast, as it goes, into a GraFlo graph-tables store at
+Each run is cast, as it goes, into GraFlo's lake index (`graflo.lake.index`) at
 `runs/<installation>/<kit>` beside the records (`graflo_sources.index`;
-`Lake.tables_root` says where a lake keeps it). Its manifest
-(`index.manifest.yaml`) uses the provenance aspect's types:
+`Lake.tables_root` says where a lake keeps it). It uses the provenance aspect's
+types, with this package's columns added (`index_manifest()`):
 
 | Element | Holds |
 |---|---|
 | `Activity` of kind `land` | One per run |
 | `Activity` of kind `read` | One per connector, `isPartOf` the run, with the watermark it resumed from and the one it reached |
-| `SourceRecord` | One per landed record, keyed `<kit>:<resource>:<record id>`, with its current version's lake key and hash |
-| `wasGeneratedBy` | The read that wrote that version |
+| `Activity` of kind `render` | The rendering of the run's text units (§3), `isPartOf` the run |
+| `SourceRecord` | One per landed record, keyed `<kit>:<resource>:<record id>`, with its current version's lake key and hash; one per rendered text, keyed `<kit>:<resource>/units:<unit id>` |
+| `wasGeneratedBy` | The read or render that wrote that version |
 
 Reading a record unchanged moves only its `retrieved_at`. The run commits a
 version when it starts, one per connector read whole and one when it ends, and
@@ -44,13 +51,15 @@ holds the store meanwhile.
 - `land(..., resume=<run id>)` finishes a run that stopped part way: connectors
   it read whole are not read again, and their records come from the index.
 - `since_last()` gives each connector's newest whole read's mark.
-- `landed_records()` gives the record versions some runs wrote, or every current one.
+- `landed_records()` gives the record versions some runs wrote, or every current one;
+  `read_records()` the records one read read. Neither lists rendered texts.
 
 ## 3. Records
 
-`build_source_records()` (`graflo_sources.records`) reads the landed records back
-from the lake and emits one source record per text unit declared in
-[`texts.yaml`](texts.md):
+`build_source_records(landed, texts, lake, run_id=...)` (`graflo_sources.records`)
+reads the landed records of one installation and kit back from the lake and emits
+one source record per text unit declared in [`texts.yaml`](texts.md). The texts
+it renders are placed as part of run `run_id`:
 
 | Field | Holds |
 |---|---|

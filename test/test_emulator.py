@@ -14,6 +14,7 @@ from fastapi.testclient import TestClient
 from graflo_sources.emulator.app import MALFORMED_BODY, create_app
 from graflo_sources.emulator.jwt import mint_rs256
 from graflo_sources.emulator.signing import SIGNATURE_HEADER, TIMESTAMP_HEADER, verify
+from graflo_sources.emulator.state import Emulator, Faults, iso
 from graflo_sources.emulator.world import World, load_world
 
 WORLDS = Path(__file__).resolve().parent / "worlds"
@@ -31,6 +32,23 @@ def bearer(token: str) -> dict[str, str]:
 def test_an_app_needs_a_world() -> None:
     with pytest.raises(TypeError, match="needs a world"):
         create_app()
+
+
+def test_a_restored_emulator_serves_its_snapshot_again() -> None:
+    emulator = Emulator(load_world(WORLDS / "base.yaml"))
+    with TestClient(create_app(emulator=emulator)) as client:
+        start = emulator.now()
+        snapshot = emulator.snapshot()
+        token = emulator.issue("ada", ["read"])
+        emulator.set_faults(Faults(rate_limit_count=1))
+        emulator.advance(3600)
+        for _ in range(2):
+            emulator.restore(snapshot)
+            assert emulator.now() == start
+            assert token.value not in emulator.tokens
+            assert emulator.faults == Faults()
+            assert client.get("/_emu/clock").json()["now"] == iso(start)
+            emulator.advance(60)
 
 
 # --- auth and scopes ----------------------------------------------------------

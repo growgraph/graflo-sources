@@ -100,14 +100,14 @@ is renamed gets a new id, and one that disappears is no longer emitted, while th
 records emitted for it before remain. A text that fails to render skips its unit,
 with the reason.
 
-The rendered text is stored in the lake once, beside the raw record, which stays
-as landed:
+The rendered text is stored in the lake on its own; the raw record stays as
+landed. Texts land in segments of their resource's units folder:
 
-```text title="Where a rendered text lives"
-<record directory>/units/<unit name>/<unit id>/<section>/<text hash>.txt
+```text title="Where rendered texts live"
+lake/<installation>/<kit>/<resource>/units/<segment hash>.zst
 ```
 
-`<section>` is `0` for an unsplit text, the anchor otherwise. The record points at
-that object with `lake_pointer: ""`, `media_type: text/plain` and `content_hash`
-over exactly that text; `build_episodes()` checks it as for any unit. An unchanged
-body re-pulled lands on the keys it has.
+The record points at its text with `lake_pointer: ""`, `media_type: text/plain`
+and `content_hash` over exactly that text; `build_episodes()` checks it as for any
+unit. The run index holds each rendered text's hash and address, so an unchanged
+text keeps its address and is not written again.
