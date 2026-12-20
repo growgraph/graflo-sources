@@ -14,8 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Contributor License Agreement (`CLA.md`) with a `cla` check on pull requests, and pre-commit in
-  CI.
+- Contributor License Agreement (`CLA.md`) with a `cla` check on pull requests (accepting once,
+  in any Growgraph repository, covers this one), and pre-commit in CI.
 - `Emulator.snapshot()` and `Emulator.restore()`: save the emulator's state and put it back in
   place, on a running server too.
 
