@@ -217,11 +217,13 @@ schema:
             -   {source: LevelMember, target: SecurityLevel, relation: memberIn, properties: [{name: seen_at, type: STRING}]}
     db_profile: {}
 
+# A resource writes the edges its steps state, none inferred from the types it casts.
 ingestion_model:
     resources:
     # The account always; the Agent only for a visible email (`identity_optional`:
     # an app account or a hidden email has no Agent); `atlassian_id` is the accountId.
     -   name: users
+        infer_edges: false
         pipeline:
         -   vertex: JiraAccount
             from:
@@ -255,6 +257,7 @@ ingestion_model:
 
     # One row per member, inactive ones included, with the group it was read for.
     -   name: group_members
+        infer_edges: false
         pipeline:
         -   vertex: JiraAccount
             from: {account_id: accountId}
@@ -265,6 +268,7 @@ ingestion_model:
         -   edge: {from: JiraAccount, to: Group, relation: memberOf}
 
     -   name: application_roles
+        infer_edges: false
         pipeline:
         -   vertex: ApplicationRole
             from: {key: key, name: name, groups_seen_at: seen_at}
@@ -283,6 +287,7 @@ ingestion_model:
 
     # A user or a group actor of a role, in the project it was read for.
     -   name: role_actors
+        infer_edges: false
         pipeline:
         -   vertex: ProjectRole
             from: {role_id: role}
@@ -296,20 +301,12 @@ ingestion_model:
         -   edge: {from: JiraAccount, to: ProjectRole, relation: roleActor}
         -   edge: {from: Group, to: ProjectRole, relation: roleActor}
 
-    # Every scheme's grants, each once; `grantIn` per project that uses the scheme.
-    -   name: permission_schemes
-        pipeline:
-        -   descend:
-                key: permissions
-                apply:
-                -   vertex: PermissionGrant
-                    from: {grant_id: id, permission: permission, holder_type: holder.type, parameter: holder.value}
-
+    # One row per grant of a project's scheme; `grantIn` per project that uses it.
     -   name: permission_grants
+        infer_edges: false
         pipeline:
         -   vertex: PermissionGrant
-            from: {grant_id: id}
-            lookup_only: true
+            from: {grant_id: id, permission: permission, holder_type: holder.type, parameter: holder.value}
         -   vertex: Project
             from: {project_id: project}
             lookup_only: true
@@ -322,6 +319,7 @@ ingestion_model:
             from: {level_id: id, name: name, members_seen_at: seen_at}
 
     -   name: level_members
+        infer_edges: false
         pipeline:
         -   vertex: LevelMember
             from: {member_id: id, holder_type: holder.type, parameter: holder.value}
@@ -331,6 +329,7 @@ ingestion_model:
         -   edge: {from: LevelMember, to: SecurityLevel, relation: memberIn}
 
     -   name: project_levels
+        infer_edges: false
         pipeline:
         -   vertex: SecurityLevel
             from: {level_id: id}
@@ -340,8 +339,9 @@ ingestion_model:
             lookup_only: true
         -   edge: {from: SecurityLevel, to: Project, relation: levelOf}
 
-    # People are found by accountId (their `atlassian` identity), never created here.
+    # People are found by email, never created here; a hidden one writes no edge.
     -   name: issues
+        infer_edges: false
         pipeline:
         -   vertex: Issue
             from:
@@ -369,16 +369,16 @@ ingestion_model:
                         key: reporter
                         apply:
                         -   vertex: Agent
-                            from: {atlassian_id: accountId}
+                            from: {agent_id: emailAddress}
                             lookup_only: true
-                            find: atlassian
+                            identity_optional: true
                 -   descend:
                         key: assignee
                         apply:
                         -   vertex: Agent
-                            from: {atlassian_id: accountId}
+                            from: {agent_id: emailAddress}
                             lookup_only: true
-                            find: atlassian
+                            identity_optional: true
                 # One link per entry; an inward one has no outwardIssue and names no issue.
                 -   descend:
                         key: issuelinks
@@ -394,14 +394,12 @@ ingestion_model:
                 relation: reportedBy
                 exclude_source: fields
                 match_target: reporter
-                target_match: atlassian
         -   edge:
                 from: Issue
                 to: Agent
                 relation: assignedTo
                 exclude_source: fields
                 match_target: assignee
-                target_match: atlassian
         # The relation is the link type's outward name; an unmapped type writes no edge.
         -   edge:
                 from: Issue
@@ -412,34 +410,27 @@ ingestion_model:
                 exclude_source: fields
                 match_target: issuelinks
 
+    # Landed for their text, which comes back as source records.
     -   name: comments
-        pipeline:
-        -   vertex: Issue
-            from: {issue_id: issue}
-            lookup_only: true
+        pipeline: []
 
     # A project's roles, read to ask each for its actors; and the security
     # schemes and their projects, read to ask each scheme for its levels.
     -   name: roles
-        pipeline:
-        -   vertex: Project
-            from: {project_id: project}
-            lookup_only: true
+        pipeline: []
 
     -   name: security_schemes
         pipeline: []
 
     -   name: security_projects
-        pipeline:
-        -   vertex: Project
-            from: {project_id: projectId}
-            lookup_only: true
+        pipeline: []
 
     # One row per description section or comment, from graflo_sources: the author's
     # Agent is keyed by `author_key` (email) and gains `atlassian_id` from `author_id`;
     # the container names the record's project, security level and visibility,
     # "" where Jira states none; the subject is the record's issue, by id.
     -   name: source_records
+        infer_edges: false
         pipeline:
         -   vertex: SourceRecord
             from:
@@ -562,15 +553,6 @@ bindings:
             request: {strategy: cursor}
             response: {records_path: actors}
 
-    -   name: jira_permission_schemes
-        resource_name: permission_schemes
-        path: /rest/api/3/permissionscheme
-        retries: 3
-        params: {expand: permissions}
-        pagination:
-            request: {strategy: cursor}
-            response: {records_path: permissionSchemes}
-
     # One page: the project's permission scheme, and its grants as the rows.
     -   name: jira_permission_grants
         resource_name: permission_grants
@@ -631,6 +613,5 @@ bindings:
     -   {connector: jira_groups, conn_proxy: jira_source}
     -   {connector: jira_application_roles, conn_proxy: jira_source}
     -   {connector: jira_project_roles, conn_proxy: jira_source}
-    -   {connector: jira_permission_schemes, conn_proxy: jira_source}
     -   {connector: jira_security_schemes, conn_proxy: jira_source}
     -   {connector: jira_security_projects, conn_proxy: jira_source}

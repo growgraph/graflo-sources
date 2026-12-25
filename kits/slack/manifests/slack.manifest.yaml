@@ -124,10 +124,12 @@ schema:
             -   {source: SlackAccount, target: UserGroup, relation: inGroup, properties: [{name: seen_at, type: STRING}]}
     db_profile: {}
 
+# A resource writes the edges its steps state, none inferred from the types it casts.
 ingestion_model:
     resources:
     # The account always; the Agent only for a visible email, which is under `profile`.
     -   name: users
+        infer_edges: false
         pipeline:
         -   vertex: SlackAccount
             from:
@@ -170,6 +172,7 @@ ingestion_model:
 
     # One row per current member, with the conversation it was read for.
     -   name: channel_members
+        infer_edges: false
         pipeline:
         -   vertex: SlackAccount
             from: {slack_id: value}
@@ -185,6 +188,7 @@ ingestion_model:
             from: {usergroup_id: id, handle: handle, name: name, members_seen_at: seen_at}
 
     -   name: usergroup_members
+        infer_edges: false
         pipeline:
         -   vertex: SlackAccount
             from: {slack_id: value}
@@ -194,22 +198,18 @@ ingestion_model:
             lookup_only: true
         -   edge: {from: SlackAccount, to: UserGroup, relation: inGroup}
 
+    # Landed for their text, which comes back as source records.
     -   name: history
-        pipeline:
-        -   vertex: Channel
-            from: {channel_id: channel}
-            lookup_only: true
+        pipeline: []
 
     -   name: replies
-        pipeline:
-        -   vertex: Channel
-            from: {channel_id: channel}
-            lookup_only: true
+        pipeline: []
 
     # One row per message, from graflo_sources: the author's Agent is keyed by
     # `author_key` (email) and gains `slack_id` from `author_id`; `channel_id` is
     # the record's native container, and the subject its conversation.
     -   name: source_records
+        infer_edges: false
         pipeline:
         -   vertex: SourceRecord
             from:
@@ -226,6 +226,7 @@ ingestion_model:
                 channel_id: container.channel_id
         -   vertex: Agent
             from: {agent_id: author_key, slack_id: author_id}
+            identity_optional: true
         -   vertex: Channel
             from: {channel_id: subject.key.channel_id}
             lookup_only: true

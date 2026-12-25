@@ -21,7 +21,6 @@ records:
     project_roles: {id: [id]}
     roles: {id: [project, id]}
     role_actors: {id: [project_id, role, id]}
-    permission_schemes: {id: [id]}
     permission_grants: {id: [project, id]}
     security_schemes: {id: [id]}
     security_levels: {id: [id]}

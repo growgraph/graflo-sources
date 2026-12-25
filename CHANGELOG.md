@@ -7,8 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The Jira kit finds an issue's reporter and assignee by email, `Agent`'s key, no longer by
+  accountId; one whose email is hidden writes no edge.
+- The Jira kit reads permission grants with their projects only: the `permission_schemes` resource
+  and its connector are gone, and so are the grants of a scheme no project uses.
+- The Slack and Jira kits' resources write only the edges their steps state (`infer_edges: false`).
+  Resources landed for their text or to drive another request have an empty pipeline.
+
 ### Fixed
 
+- The Jira kit recorded a comment's author as the reporter and the assignee of its issue.
+- A Slack message whose author has no visible email writes no keyless `Agent`.
 - A watermarked connector that declares `values` or a `parent` resumes from its watermark; the
   watermark is applied to the connector, so every request it makes carries it.
 

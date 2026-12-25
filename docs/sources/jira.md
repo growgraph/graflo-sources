@@ -37,7 +37,8 @@ account must read every project, level, group and role the site restricts by.
 | `LevelMember` | `member_id`, `holder_type`, `parameter`; `memberIn` |
 
 An account or author without a visible email writes no `Agent` and no edge to
-one.
+one, and neither does a reporter or an assignee. A grant is read with the
+projects that use its scheme; a scheme no project uses writes nothing.
 
 [Run stamps](../guides/pipeline.md#access-data), each edge's being `seen_at`:
 
