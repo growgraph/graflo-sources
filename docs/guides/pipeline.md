@@ -89,7 +89,7 @@ required id does not resolve is skipped and reported, never emitted.
 ## 4. Episodes
 
 `build_episodes()` (`graflo_sources.episodes`) reads each text from the lake,
-checks it against `content_hash`, and attaches up to `context_window` earlier
+checks it against `content_hash` (`graflo.lake.text`), and attaches up to `context_window` earlier
 units of the same thread and the same container. An episode is
 `text, source_id, reference_time, metadata, context, known`:
 

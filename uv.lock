@@ -499,7 +499,7 @@ wheels = [
 
 [[package]]
 name = "graflo"
-version = "2.1.1"
+version = "2.3.0"
 source = { editable = "../graflo" }
 dependencies = [
     { name = "click" },

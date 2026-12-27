@@ -10,16 +10,15 @@ from typing import Any
 
 import pytest
 from graflo.lake import MemoryLake
+from graflo.lake.text import TextIntegrityError, read_text, text_hash
 from pydantic import ValidationError
 
 from graflo_sources import records
 from graflo_sources.episodes import (
     MAX_KNOWN,
     Episode,
-    IntegrityError,
     KnownEntity,
     build_episodes,
-    read_text,
 )
 from graflo_sources.index import (
     index_config,
@@ -30,8 +29,8 @@ from graflo_sources.index import (
 )
 from graflo_sources.kit import Kit, ManifestEntry, PackInfo
 from graflo_sources.lander import UNITS, LandedRecord, canonical_bytes, segment_prefix
-from graflo_sources.paths import render_template, resolve_pointer
-from graflo_sources.records import RecordSubject, build_source_records, text_hash
+from graflo_sources.paths import render_template
+from graflo_sources.records import RecordSubject, build_source_records
 from graflo_sources.texts import TextsConfig
 
 AT = datetime(2026, 3, 2, 9, 0, tzinfo=UTC)
@@ -117,8 +116,7 @@ def test_a_list_path_gives_one_unit_per_item_with_a_pointer_to_its_text() -> Non
     assert ids == ["tracker:OPS-112:1", "tracker:OPS-112:3"]
     third = result.records[1]
     assert third.lake_pointer == "/fields/comments/2/body"
-    assert resolve_pointer(ISSUE, third.lake_pointer) == "Fixed."
-    assert third.content_hash == text_hash("Fixed.")
+    assert read_text(lake, third.text_ref) == "Fixed."
     assert third.author_id == "a2"
     assert third.thread_id == "tracker:OPS-112"
     assert third.container == {"project_id": "10001", "security_level_id": "10100"}
@@ -222,7 +220,7 @@ def test_an_html_unit_split_at_headings_lands_each_section_as_its_own_text() -> 
     assert second.lake_key.startswith(f"{units}/")
     assert second.thread_id == "tracker:OPS-7"
     assert lake.get(landed.lake_key) == raw  # the landed record is untouched
-    assert [read_text(lake, r) for r in sections.values()] == [
+    assert [read_text(lake, r.text_ref) for r in sections.values()] == [
         "Seen at night.",
         text,
         "Next\n\nCheck the sensor.",
@@ -236,7 +234,7 @@ def test_a_markdown_unit_without_split_keeps_its_unit_id() -> None:
     )
     (notes,) = [r for r in result.records if r.unit == "summary"]
     assert notes.source_record_id == "tracker:OPS-7:10001"
-    assert read_text(lake, notes) == "Urgent: see the log."
+    assert read_text(lake, notes.text_ref) == "Urgent: see the log."
     assert notes.lake_pointer == ""
 
 
@@ -302,8 +300,8 @@ def test_a_rendered_text_that_does_not_match_its_hash_fails_integrity() -> None:
     ).records
     (address,) = lake.put_batch("lake/tampered", [b"tampered"])
     target = records[0].model_copy(update={"lake_key": address})
-    with pytest.raises(IntegrityError):
-        read_text(lake, target)
+    with pytest.raises(TextIntegrityError):
+        read_text(lake, target.text_ref)
 
 
 JOINED = TextsConfig.model_validate(

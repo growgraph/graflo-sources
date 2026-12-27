@@ -8,10 +8,11 @@ import time
 import pytest
 import requests
 from graflo.lake import MemoryLake
+from graflo.lake.text import TextIntegrityError
 
 from graflo_sources.emulator.state import Faults
 from graflo_sources.emulator.testing import LiveEmulator
-from graflo_sources.episodes import IntegrityError, build_episodes
+from graflo_sources.episodes import build_episodes
 from graflo_sources.kit import Kit
 from graflo_sources.lander import ApiConnection, LandResult, land
 from graflo_sources.records import build_source_records
@@ -272,7 +273,7 @@ def test_a_text_that_no_longer_matches_its_hash_is_refused(
     data["text"] = "something else"
     (address,) = lake.put_batch("lake/tampered", [json.dumps(data).encode()])
     tampered = records[0].model_copy(update={"lake_key": address})
-    with pytest.raises(IntegrityError):
+    with pytest.raises(TextIntegrityError):
         build_episodes([tampered], lake)
 
 

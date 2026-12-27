@@ -16,7 +16,6 @@ unit's native container, for stamping what the record itself is cast to.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 from collections.abc import Callable, Iterable, Mapping
@@ -24,6 +23,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from graflo.lake import Lake, SegmentWriter
+from graflo.lake.text import TextRef, text_hash
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from .index import IndexRun, index_config, open_run
@@ -127,6 +127,11 @@ class TextUnit(BaseModel):
     metadata: dict[str, JsonScalar] = Field(default_factory=dict)
     subject: RecordSubject | None = None
 
+    @property
+    def text_ref(self) -> TextRef:
+        """Where the text is in the lake, and the hash it must have."""
+        return TextRef(self.lake_key, self.lake_pointer, self.content_hash)
+
 
 class SkippedUnit(BaseModel):
     """A text unit that could not be compiled, and why; it is never emitted."""
@@ -146,11 +151,6 @@ class RecordsResult(BaseModel):
 
     records: list[TextUnit] = Field(default_factory=list)
     skipped: list[SkippedUnit] = Field(default_factory=list)
-
-
-def text_hash(text: str) -> str:
-    """``sha256:<hex>`` of *text* as UTF-8."""
-    return "sha256:" + hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 class _Skip(Exception):

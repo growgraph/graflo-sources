@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking:** needs graflo 2.3.0 (`graflo[bulk]>=2.3.0,<3`).
+- **Breaking:** texts are read by graflo: import `read_text`, `read_texts` and `text_hash` from
+  `graflo.lake.text` and pass a unit's `TextUnit.text_ref`; `IntegrityError` is its
+  `TextIntegrityError`, and `paths.resolve_pointer` is gone.
 - The Jira kit finds an issue's reporter and assignee by email, `Agent`'s key, no longer by
   accountId; one whose email is hidden writes no edge.
 - The Jira kit reads permission grants with their projects only: the `permission_schemes` resource
@@ -27,6 +31,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The Jira kit's `Issue` says whether it is a `subtask`, so a `parent_id` that names an epic is told
+  apart.
 - Contributor License Agreement (`CLA.md`) with a `cla` check on pull requests, and pre-commit in
   CI.
 - `Emulator.snapshot()` and `Emulator.restore()`: save the emulator's state and put it back in

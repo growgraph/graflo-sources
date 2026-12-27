@@ -137,6 +137,7 @@ schema:
                 -   {name: status, type: STRING}
                 -   {name: priority, type: STRING}
                 -   {name: issue_type, type: STRING}
+                -   {name: subtask, type: BOOL}
                 -   {name: created, type: DATETIME}
                 -   {name: updated, type: DATETIME}
                 -   {name: project_id, type: STRING}
@@ -145,7 +146,9 @@ schema:
                     description: >-
                         The id of the issue's security level, unset for none; never a
                         project key.
-                -   {name: parent_id, type: STRING}
+                -   name: parent_id
+                    type: STRING
+                    description: The issue a sub-task is part of; otherwise the epic, if any.
                 identity: [issue_id]
                 secondary_identities:
                 -   {name: issue_key, properties: [key]}
@@ -351,6 +354,7 @@ ingestion_model:
                 status: fields.status.name
                 priority: fields.priority.name
                 issue_type: fields.issuetype.name
+                subtask: fields.issuetype.subtask
                 created: fields.created
                 updated: fields.updated
                 project_id: fields.project.id

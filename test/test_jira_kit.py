@@ -15,13 +15,14 @@ import requests
 from click.testing import CliRunner
 from graflo.architecture.contract.bindings import APIConnector
 from graflo.lake import FileLake, MemoryLake
+from graflo.lake.text import read_text
 
 from graflo_sources.cli import main
 from graflo_sources.emulator.app import create_app
 from graflo_sources.emulator.testing import LiveEmulator
 from graflo_sources.emulator.testing import live_emulator as serve
 from graflo_sources.emulator.world import World, load_world
-from graflo_sources.episodes import build_episodes, read_text
+from graflo_sources.episodes import build_episodes
 from graflo_sources.index import index_config, landed_records
 from graflo_sources.kit import Kit, check_kit, load_kit
 from graflo_sources.lander import (
@@ -188,7 +189,7 @@ def test_a_re_pull_from_the_watermark_lands_only_the_changed_issue(
         if "#" in u.source_record_id
     )
     assert "jira:10042:10303" not in before
-    assert all(read_text(lake, u) for u in units)
+    assert all(read_text(lake, u.text_ref) for u in units)
     assert set(lake.objects) > held
 
 
@@ -366,6 +367,7 @@ def test_records_and_issues_land_on_the_persons_agent(
         "status": "Closed",
         "priority": "Medium",
         "issue_type": "Bug",
+        "subtask": False,
         "created": datetime(2026, 10, 13, 14, 5, tzinfo=UTC),
         "updated": datetime(2026, 10, 15, 15, 34, tzinfo=UTC),
         "project_id": SUP,
@@ -647,6 +649,7 @@ def test_jiras_access_data_is_cast_as_its_own_graph_elements(
     assert (
         issues[SUP49]["security_level_id"] == STAFF
         and issues[SUP49]["parent_id"] == SUP48
+        and issues[SUP49]["subtask"]
     )
     assert issues[SUP50]["project_id"] == SEC and issues[SUP50]["key"] == "SEC-8"
 
