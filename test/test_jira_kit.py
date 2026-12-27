@@ -347,10 +347,7 @@ def test_records_and_issues_land_on_the_persons_agent(
         .entities
     )
     (agent,) = entities["Agent"]
-    assert agent == {
-        "agent_id": "ada.holm@orchard-labs.example",
-        "atlassian_id": ADA,
-    }
+    assert agent == {"agent_id": "ada.holm@orchard-labs.example"}
     ((source, target, props),) = entities[("SourceRecord", "Agent", "wasAttributedTo")]
     assert source["source_record_id"] == record.source_record_id
     assert target["agent_id"] == "ada.holm@orchard-labs.example"

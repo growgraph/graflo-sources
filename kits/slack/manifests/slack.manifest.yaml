@@ -127,7 +127,8 @@ schema:
 # A resource writes the edges its steps state, none inferred from the types it casts.
 ingestion_model:
     resources:
-    # The account always; the Agent only for a visible email, which is under `profile`.
+    # The account always; the Agent only for a visible email. The person is defined here;
+    # `slack_id` is the user's id.
     -   name: users
         infer_edges: false
         pipeline:
@@ -149,12 +150,14 @@ ingestion_model:
                 is_workflow_bot: is_workflow_bot
                 is_invited_user: is_invited_user
                 is_stranger: is_stranger
-        -   descend:
-                key: profile
-                apply:
-                -   vertex: Agent
-                    from: {agent_id: email, email: email, label: real_name, title: title}
-                    identity_optional: true
+        -   vertex: Agent
+            from:
+                agent_id: profile.email
+                email: profile.email
+                label: profile.real_name
+                title: profile.title
+                slack_id: id
+            identity_optional: true
         -   edge: {from: SlackAccount, to: Agent, relation: accountOf}
 
     -   name: channels
@@ -205,9 +208,9 @@ ingestion_model:
     -   name: replies
         pipeline: []
 
-    # One row per message, from graflo_sources: the author's Agent is keyed by
-    # `author_key` (email) and gains `slack_id` from `author_id`; `channel_id` is
-    # the record's native container, and the subject its conversation.
+    # One row per message, from graflo_sources: the author's Agent is named by its key,
+    # `author_key` (email), and nothing else; `channel_id` is the record's native
+    # container, and the subject its conversation.
     -   name: source_records
         infer_edges: false
         pipeline:
@@ -225,7 +228,8 @@ ingestion_model:
                 section_index: section_index
                 channel_id: container.channel_id
         -   vertex: Agent
-            from: {agent_id: author_key, slack_id: author_id}
+            from: {agent_id: author_key}
+            extraction_scope: mapped_only
             identity_optional: true
         -   vertex: Channel
             from: {channel_id: subject.key.channel_id}

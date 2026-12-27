@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   accountId; one whose email is hidden writes no edge.
 - The Jira kit reads permission grants with their projects only: the `permission_schemes` resource
   and its connector are gone, and so are the grants of a scheme no project uses.
+- The Slack and Jira kits' message and comment rows name their author's `Agent` by its key only. The
+  users rows define it; Slack's now gives it `slack_id`.
 - The Slack and Jira kits' resources write only the edges their steps state (`infer_edges: false`).
   Resources landed for their text or to drive another request have an empty pipeline.
 

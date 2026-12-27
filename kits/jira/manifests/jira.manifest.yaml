@@ -426,7 +426,7 @@ ingestion_model:
         pipeline: []
 
     # One row per description section or comment, from graflo_sources: the author's
-    # Agent is keyed by `author_key` (email) and gains `atlassian_id` from `author_id`;
+    # Agent is named by its key, `author_key` (email), and nothing else;
     # the container names the record's project, security level and visibility,
     # "" where Jira states none; the subject is the record's issue, by id.
     -   name: source_records
@@ -449,7 +449,8 @@ ingestion_model:
                 visibility_type: container.visibility_type
                 visibility_id: container.visibility_id
         -   vertex: Agent
-            from: {agent_id: author_key, atlassian_id: author_id}
+            from: {agent_id: author_key}
+            extraction_scope: mapped_only
             identity_optional: true
         -   vertex: Issue
             from: {issue_id: subject.key.issue_id}
