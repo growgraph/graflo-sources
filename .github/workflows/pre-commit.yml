@@ -12,11 +12,6 @@ concurrency:
 permissions:
     contents: read
 
-# GraFlo from PyPI, not the sibling checkout development uses; the ty hook's
-# `uv run --frozen` reads this too.
-env:
-    UV_NO_SOURCES: '1'
-
 jobs:
     pre-commit:
         runs-on: ubuntu-latest

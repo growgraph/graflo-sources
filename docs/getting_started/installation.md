@@ -37,6 +37,4 @@ uv sync --group dev --extra emulator
 uv run pytest
 ```
 
-A source checkout takes GraFlo from a sibling `../graflo` checkout (editable);
-`uv sync --no-sources` takes it from PyPI instead.
 [Contributing](../contributing.md) covers the rest.

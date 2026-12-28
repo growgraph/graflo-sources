@@ -71,8 +71,8 @@ graflo_sources/emulator/  provider façades over one world file (extra `emulator
 ## Development
 
 ```bash
-uv sync --group dev --extra emulator   # GraFlo from ../graflo; add --no-sources for PyPI
-uv run pytest -n auto                  # one worker per core
+uv sync --group dev --extra emulator
+uv run pytest -n auto              # one worker per core
 uv run ty check graflo_sources test
 ```
 

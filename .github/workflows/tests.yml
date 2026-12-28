@@ -28,8 +28,7 @@ jobs:
             with:
                 version: "0.12.21"
                 python-version: ${{ matrix.python-version }}
-        # --no-sources: GraFlo from PyPI, not the sibling checkout development uses.
         -   name: Install dependencies
-            run: uv sync --no-sources --group dev --extra emulator
+            run: uv sync --group dev --extra emulator
         -   name: Run tests
-            run: uv run --no-sources pytest -n auto
+            run: uv run pytest -n auto

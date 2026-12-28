@@ -41,9 +41,8 @@ uv sync --group dev --extra emulator
 uv run pre-commit install
 ```
 
-A source checkout takes GraFlo from a sibling `../graflo` checkout (editable).
-Without one, add `--no-sources` to `uv sync` and `uv run` to use the release on
-PyPI.
+To run the tests on an unreleased GraFlo, lay its checkout over the environment:
+`uv run --with-editable "../graflo[bulk,s3]" pytest`.
 
 ## Before a pull request
 

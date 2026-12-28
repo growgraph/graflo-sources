@@ -324,7 +324,7 @@ components:
                 summary: {type: string}
                 status: {$ref: '#/components/schemas/Named'}
                 issuetype:
-                    allOf: [{$ref: '#/components/schemas/Named'}]
+                    allOf: [$ref: '#/components/schemas/Named']
                     required: [subtask]
                     properties:
                         subtask: {type: boolean}
