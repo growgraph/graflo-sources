@@ -499,8 +499,8 @@ wheels = [
 
 [[package]]
 name = "graflo"
-version = "2.1.1"
-source = { editable = "../graflo" }
+version = "2.3.1"
+source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "click" },
     { name = "ijson" },
@@ -515,6 +515,10 @@ dependencies = [
     { name = "urllib3" },
     { name = "xmltodict" },
 ]
+sdist = { url = "https://files.pythonhosted.org/packages/b2/d4/ab73178daf33dd4779d004807ae0019bd1c85b61e9cef88db4cef734b298/graflo-2.3.1.tar.gz", hash = "sha256:4e1abf00a89e049eeafcd2317f9773562bb7f190d19ccd1cd9f1c9f79521e6d3", size = 2617122, upload-time = "2026-12-28T20:36:40.591Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/e7/14/aeac9181e2e63b11561d5503429a96f1c71eabbb668da9c600957c7df6b9/graflo-2.3.1-py3-none-any.whl", hash = "sha256:c497597f700044a6059a69c01f26cf8788712424867c38fdbdb93175d8ed37a7", size = 2919040, upload-time = "2026-12-28T20:36:38.609Z" },
+]
 
 [package.optional-dependencies]
 bulk = [
@@ -525,68 +529,9 @@ s3 = [
     { name = "boto3" },
 ]
 
-[package.metadata]
-requires-dist = [
-    { name = "boto3", marker = "extra == 's3'", specifier = ">=1.35.0,<2" },
-    { name = "click", specifier = ">=8.2.0,<9" },
-    { name = "confluent-kafka", marker = "extra == 'kafka'", specifier = ">=2.6.0" },
-    { name = "duckdb", marker = "extra == 'bulk'", specifier = ">=1.3" },
-    { name = "duckdb", marker = "extra == 'parquet'", specifier = ">=1.3" },
-    { name = "falkordb", marker = "extra == 'falkordb'", specifier = ">=1.0.9" },
-    { name = "flask", marker = "extra == 'dev'", specifier = ">=3" },
-    { name = "flask-cors", marker = "extra == 'dev'", specifier = ">=5" },
-    { name = "grafeo", marker = "extra == 'grafeo'", specifier = ">=0.6.3,<0.7" },
-    { name = "graflo", extras = ["all", "bulk"], marker = "extra == 'dev'" },
-    { name = "graflo", extras = ["arango", "falkordb", "grafeo", "kafka", "memgraph", "nebula", "neo4j", "parquet", "postgres", "s3", "sparql", "sql"], marker = "extra == 'all'" },
-    { name = "hypothesis", marker = "extra == 'dev'", specifier = ">=6.140.0" },
-    { name = "ijson", specifier = ">=3.2.3,<4" },
-    { name = "jsonschema", marker = "extra == 'dev'", specifier = ">=4.23.0" },
-    { name = "mkdocs-gen-files", marker = "extra == 'docs'", specifier = ">=0.5.0" },
-    { name = "mkdocs-glightbox", marker = "extra == 'docs'", specifier = ">=0.4.0" },
-    { name = "mkdocs-literate-nav", marker = "extra == 'docs'", specifier = ">=0.6.2" },
-    { name = "mkdocs-material", marker = "extra == 'docs'", specifier = ">=9.6.12" },
-    { name = "mkdocs-table-reader-plugin", marker = "extra == 'docs'", specifier = ">=3.1.0" },
-    { name = "mkdocstrings", extras = ["python"], marker = "extra == 'docs'", specifier = ">=0.29.1" },
-    { name = "moto", extras = ["s3"], marker = "extra == 'dev'", specifier = ">=5.1" },
-    { name = "nebula3-python", marker = "extra == 'nebula'", specifier = ">=3.8.3" },
-    { name = "nebula5-python", marker = "extra == 'nebula'", specifier = ">=5.2.1" },
-    { name = "neo4j", marker = "extra == 'neo4j'", specifier = ">=5.22.0,<6" },
-    { name = "networkx", specifier = "~=3.3" },
-    { name = "pandas", specifier = ">=2.0.3,<4" },
-    { name = "pandas-stubs", marker = "extra == 'dev'", specifier = ">=2.3.0.250703,<4" },
-    { name = "pre-commit", marker = "extra == 'dev'", specifier = ">=4.2.0" },
-    { name = "properdocs", marker = "extra == 'docs'", specifier = ">=1.6.7" },
-    { name = "psycopg2-binary", marker = "extra == 'postgres'", specifier = ">=2.9.11" },
-    { name = "psycopg2-binary", marker = "extra == 'sql'", specifier = ">=2.9.11" },
-    { name = "pydantic", specifier = ">=2.12.5" },
-    { name = "pydantic-settings", specifier = ">=2.12.0" },
-    { name = "pymgclient", marker = "extra == 'memgraph'", specifier = ">=1.3.1" },
-    { name = "pypdfium2", marker = "extra == 'plot'", specifier = ">=5,<6" },
-    { name = "pytest", marker = "extra == 'dev'", specifier = ">=9.0.2" },
-    { name = "pytest-timeout", marker = "extra == 'dev'", specifier = ">=2.4.0" },
-    { name = "pytest-xdist", marker = "extra == 'dev'", specifier = ">=3.8.0" },
-    { name = "python-arango", marker = "extra == 'arango'", specifier = ">=8.1.2,<9" },
-    { name = "rdflib", specifier = ">=7.0.0" },
-    { name = "redis", marker = "extra == 'falkordb'", specifier = ">=5.0.0" },
-    { name = "requests", specifier = ">=2.31.0" },
-    { name = "rfc8785", specifier = ">=0.1.4,<0.2" },
-    { name = "ruff", marker = "extra == 'docs'", specifier = ">=0.17,<0.18" },
-    { name = "sparqlwrapper", marker = "extra == 'sparql'", specifier = ">=2.0.0" },
-    { name = "sqlalchemy", marker = "extra == 'postgres'", specifier = ">=2.0.0" },
-    { name = "sqlalchemy", marker = "extra == 'sql'", specifier = ">=2.0.0" },
-    { name = "suthing", specifier = ">=0.7,<0.8" },
-    { name = "svglib", marker = "extra == 'plot'", specifier = ">=2.2,<3" },
-    { name = "ty", marker = "extra == 'dev'", specifier = ">=0.0.1a24" },
-    { name = "urllib3", specifier = ">=2.0.0" },
-    { name = "wasi-graphviz", extras = ["wasmtime"], marker = "extra == 'plot'", specifier = ">=0.1.4,<0.2" },
-    { name = "xmltodict", specifier = ">=0.14.2,<0.15" },
-    { name = "zstandard", marker = "extra == 'bulk'", specifier = ">=0.23" },
-]
-provides-extras = ["all", "arango", "bulk", "dev", "docs", "falkordb", "grafeo", "kafka", "memgraph", "nebula", "neo4j", "parquet", "plot", "postgres", "s3", "sparql", "sql"]
-
 [[package]]
 name = "graflo-sources"
-version = "0.3.0"
+version = "0.4.0"
 source = { editable = "." }
 dependencies = [
     { name = "click" },
@@ -628,8 +573,8 @@ requires-dist = [
     { name = "click", specifier = ">=8.2.0,<9" },
     { name = "cryptography", marker = "extra == 'emulator'", specifier = ">=42.0.0" },
     { name = "fastapi", marker = "extra == 'emulator'", specifier = ">=0.134.0,<1" },
-    { name = "graflo", extras = ["bulk"], editable = "../graflo" },
-    { name = "graflo", extras = ["s3"], marker = "extra == 's3'", editable = "../graflo" },
+    { name = "graflo", extras = ["bulk"], specifier = ">=2.3.1,<3" },
+    { name = "graflo", extras = ["s3"], marker = "extra == 's3'", specifier = ">=2.3.1,<3" },
     { name = "httpx2", marker = "extra == 'emulator'", specifier = ">=2.13.1,<3" },
     { name = "pydantic", specifier = ">=2.12.5" },
     { name = "pyyaml", specifier = ">=6.0" },
@@ -639,7 +584,7 @@ provides-extras = ["emulator", "s3"]
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "graflo", extras = ["s3"], editable = "../graflo" },
+    { name = "graflo", extras = ["s3"], specifier = ">=2.3.1,<3" },
     { name = "httpx", specifier = ">=0.28.0,<1" },
     { name = "pre-commit", specifier = ">=4.6.2" },
     { name = "pytest", specifier = ">=9.0.2" },

@@ -51,7 +51,7 @@ jobs:
         -   name: Build and publish
             if: steps.pypi.outputs.exists == 'false'
             run: |
-                uv build --no-sources
+                uv build
                 uv publish
             env:
                 UV_PUBLISH_TOKEN: ${{ secrets.PYPI_API_TOKEN }}

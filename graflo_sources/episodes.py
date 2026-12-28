@@ -10,22 +10,16 @@ with role ``subject``.
 
 from __future__ import annotations
 
-import json
 from collections.abc import Iterable
-from typing import Any
 
 from graflo.lake import Lake
+from graflo.lake.text import read_texts
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from .paths import resolve_pointer
-from .records import JsonScalar, KeyValue, TextUnit, text_hash
+from .records import JsonScalar, KeyValue, TextUnit
 
 #: The most known entities one episode carries.
 MAX_KNOWN = 8
-
-
-class IntegrityError(RuntimeError):
-    """The text in the lake does not match its record's content hash."""
 
 
 class ContextItem(BaseModel):
@@ -93,50 +87,6 @@ class Episode(BaseModel):
         return self
 
 
-def read_text(lake: Lake, record: TextUnit) -> str:
-    """The unit's text, read from the lake and checked against its hash.
-
-    An empty ``lake_pointer`` names a whole payload holding the text (a
-    rendered unit); any other points into a landed JSON record.
-
-    Raises:
-        IntegrityError: The text is missing or its hash differs.
-    """
-    return _text(record, lake.get(record.lake_key))
-
-
-def read_texts(lake: Lake, records: Iterable[TextUnit]) -> list[str]:
-    """:func:`read_text` of each record, in order; each segment read once.
-
-    Raises:
-        IntegrityError: A text is missing or its hash differs.
-    """
-    records = list(records)
-    payloads = lake.get_many(record.lake_key for record in records)
-    return [_text(r, data) for r, data in zip(records, payloads, strict=True)]
-
-
-def _text(record: TextUnit, data: bytes) -> str:
-    text: Any
-    if record.lake_pointer == "":
-        try:
-            text = data.decode("utf-8")
-        except UnicodeDecodeError:
-            raise IntegrityError(
-                f"{record.source_record_id}: lake object is not UTF-8 text"
-            ) from None
-    else:
-        try:
-            text = resolve_pointer(json.loads(data), record.lake_pointer)
-        except KeyError as exc:
-            raise IntegrityError(f"{record.source_record_id}: {exc.args[0]}") from None
-    if not isinstance(text, str) or text_hash(text) != record.content_hash:
-        raise IntegrityError(
-            f"{record.source_record_id}: lake text does not match content_hash"
-        )
-    return text
-
-
 def _metadata(record: TextUnit) -> dict[str, JsonScalar]:
     return {
         **record.metadata,
@@ -180,7 +130,8 @@ def build_episodes(
 
     Raises:
         ValueError: *context_window* is negative.
-        IntegrityError: A text does not match its content hash.
+        TextIntegrityError: A text does not match its content hash
+            (:mod:`graflo.lake.text`).
     """
     if context_window < 0:
         raise ValueError("context_window must be zero or more")
@@ -205,7 +156,7 @@ def build_episodes(
     read = dict(
         zip(
             (unit.source_record_id for unit in every),
-            read_texts(lake, every),
+            read_texts(lake, (unit.text_ref for unit in every)),
             strict=True,
         )
     )

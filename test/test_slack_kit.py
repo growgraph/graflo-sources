@@ -317,7 +317,7 @@ def test_source_records_land_through_the_push_resource_on_the_persons_agent(
         .entities
     )
     (agent,) = entities["Agent"]
-    assert agent == {"agent_id": "ada.holm@orchard-labs.example", "slack_id": ADA}
+    assert agent == {"agent_id": "ada.holm@orchard-labs.example"}
     (source,) = entities["SourceRecord"]
     assert source["channel_id"] == record.container["channel_id"]
     # when the message was written, not when it was read
@@ -335,6 +335,20 @@ def test_source_records_land_through_the_push_resource_on_the_persons_agent(
     assert person["agent_id"] == person["email"] == user["profile"]["email"]
     assert person["label"] == user["profile"]["real_name"] == "Ada Holm"
     assert person["title"] == "Support lead"
+    assert person["slack_id"] == user["id"]
+
+
+def test_a_message_without_a_visible_author_writes_no_agent(slack_kit: Kit) -> None:
+    record = {
+        "source_record_id": "slack:C1:1.0",
+        "author_id": "U1",
+        "author_key": None,
+        "subject": {"key": {"channel_id": "C1"}},
+    }
+    model = slack_kit.manifest().require_ingestion_model()
+    cast = model.fetch_resource("source_records").cast_document(record).entities
+    assert "Agent" not in cast
+    assert ("SourceRecord", "Agent", "wasAttributedTo") not in cast
 
 
 def test_every_message_is_posted_in_its_conversation_and_its_episode_knows_it(

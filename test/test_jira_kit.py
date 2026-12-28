@@ -15,13 +15,14 @@ import requests
 from click.testing import CliRunner
 from graflo.architecture.contract.bindings import APIConnector
 from graflo.lake import FileLake, MemoryLake
+from graflo.lake.text import read_text
 
 from graflo_sources.cli import main
 from graflo_sources.emulator.app import create_app
 from graflo_sources.emulator.testing import LiveEmulator
 from graflo_sources.emulator.testing import live_emulator as serve
 from graflo_sources.emulator.world import World, load_world
-from graflo_sources.episodes import build_episodes, read_text
+from graflo_sources.episodes import build_episodes
 from graflo_sources.index import index_config, landed_records
 from graflo_sources.kit import Kit, check_kit, load_kit
 from graflo_sources.lander import (
@@ -188,7 +189,7 @@ def test_a_re_pull_from_the_watermark_lands_only_the_changed_issue(
         if "#" in u.source_record_id
     )
     assert "jira:10042:10303" not in before
-    assert all(read_text(lake, u) for u in units)
+    assert all(read_text(lake, u.text_ref) for u in units)
     assert set(lake.objects) > held
 
 
@@ -347,10 +348,7 @@ def test_records_and_issues_land_on_the_persons_agent(
         .entities
     )
     (agent,) = entities["Agent"]
-    assert agent == {
-        "agent_id": "ada.holm@orchard-labs.example",
-        "atlassian_id": ADA,
-    }
+    assert agent == {"agent_id": "ada.holm@orchard-labs.example"}
     ((source, target, props),) = entities[("SourceRecord", "Agent", "wasAttributedTo")]
     assert source["source_record_id"] == record.source_record_id
     assert target["agent_id"] == "ada.holm@orchard-labs.example"
@@ -369,6 +367,7 @@ def test_records_and_issues_land_on_the_persons_agent(
         "status": "Closed",
         "priority": "Medium",
         "issue_type": "Bug",
+        "subtask": False,
         "created": datetime(2026, 10, 13, 14, 5, tzinfo=UTC),
         "updated": datetime(2026, 10, 15, 15, 34, tzinfo=UTC),
         "project_id": SUP,
@@ -378,7 +377,7 @@ def test_records_and_issues_land_on_the_persons_agent(
     ((_, project, _),) = cast[("Issue", "Project", "inProject")]
     assert project == {"project_id": SUP}
     ((_, reporter, _),) = cast[("Issue", "Agent", "reportedBy")]
-    assert reporter == {"atlassian_id": ADA}
+    assert reporter == {"agent_id": "ada.holm@orchard-labs.example"}
     # the outward link, named by its type; SUP-42 holds the inward side and writes none
     ((frm, to, _),) = cast[("Issue", "Issue", "duplicates")]
     assert (frm["issue_id"], to) == (SUP47, {"issue_id": SUP42})
@@ -447,6 +446,42 @@ def test_every_record_is_about_its_issue_and_its_episode_knows_it(
             "subject",
             issues[issue],
         )
+
+
+def test_a_comments_author_is_not_its_issues_reporter(
+    jira_kit: Kit, ada: Landing
+) -> None:
+    lake = ada.lake
+    records = build_source_records(
+        ada.result.records, jira_kit.texts, lake, run_id="run-1"
+    ).records
+    comment = next(r for r in records if r.source_record_id == "jira:10047:10304")
+    resource = jira_kit.manifest().require_ingestion_model()
+    cast = (
+        resource.fetch_resource("source_records")
+        .cast_document(comment.model_dump(mode="json"))
+        .entities
+    )
+    assert {k for k in cast if isinstance(k, tuple)} == {
+        ("SourceRecord", "Agent", "wasAttributedTo"),
+        ("SourceRecord", "Issue", "about"),
+    }
+
+
+def test_a_person_whose_email_is_hidden_reports_no_issue(jira_kit: Kit) -> None:
+    issue = {
+        "key": "SUP-1",
+        "id": "1",
+        "fields": {
+            "reporter": {"accountId": "a1", "displayName": "Hidden"},
+            "assignee": {"accountId": "a2", "emailAddress": "raj@orchard-labs.example"},
+        },
+    }
+    model = jira_kit.manifest().require_ingestion_model()
+    cast = model.fetch_resource("issues").cast_document(issue).entities
+    assert ("Issue", "Agent", "reportedBy") not in cast
+    ((_, assignee, _),) = cast[("Issue", "Agent", "assignedTo")]
+    assert assignee == {"agent_id": "raj@orchard-labs.example"}
 
 
 def test_a_link_type_the_kit_does_not_map_writes_no_edge(jira_kit: Kit) -> None:
@@ -614,6 +649,7 @@ def test_jiras_access_data_is_cast_as_its_own_graph_elements(
     assert (
         issues[SUP49]["security_level_id"] == STAFF
         and issues[SUP49]["parent_id"] == SUP48
+        and issues[SUP49]["subtask"]
     )
     assert issues[SUP50]["project_id"] == SEC and issues[SUP50]["key"] == "SEC-8"
 

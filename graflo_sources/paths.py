@@ -51,30 +51,6 @@ def path_pointer(path: str) -> str:
     return pointer(*path.split("."))
 
 
-def resolve_pointer(doc: Any, ptr: str) -> Any:
-    """Return the value *ptr* addresses in *doc*.
-
-    Raises:
-        KeyError: The pointer does not resolve.
-    """
-    if ptr == "":
-        return doc
-    if not ptr.startswith("/"):
-        raise KeyError(f"not a JSON pointer: {ptr!r}")
-    current = doc
-    for raw in ptr[1:].split("/"):
-        token = raw.replace("~1", "/").replace("~0", "~")
-        if isinstance(current, Mapping) and token in current:
-            current = current[token]
-        elif (
-            isinstance(current, list) and token.isdigit() and int(token) < len(current)
-        ):
-            current = current[int(token)]
-        else:
-            raise KeyError(f"pointer {ptr!r} does not resolve")
-    return current
-
-
 #: Filters a placeholder may name after ``|``: ``{ts|digits}``.
 TEMPLATE_FILTERS: dict[str, Callable[[str], str]] = {
     "digits": lambda value: "".join(c for c in value if c.isdigit()),

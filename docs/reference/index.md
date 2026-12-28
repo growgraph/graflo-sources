@@ -9,7 +9,7 @@ docstrings. Import the submodules; the package itself exports only
 | [`lander`](python/lander.md) | `land`, `read_record`, `read_landed`, `landed_document`, `landed_documents`: read a kit's connectors into the lake |
 | [`index`](python/index_module.md) | The run index on GraFlo's lake index: `index_manifest`, `open_run`, `list_runs`, `since_last`, `landed_records`, `read_records`, `IndexRun` |
 | [`records`](python/records.md) | `build_source_records`, `place_texts`, `TextUnit`, `record_containers` |
-| [`episodes`](python/episodes.md) | `build_episodes`, `Episode`, `read_text`, `read_texts` |
+| [`episodes`](python/episodes.md) | `build_episodes`, `Episode` |
 | [`texts`](python/texts.md) | `TextsConfig`, `load_texts`: the `texts.yaml` model |
 | [`render`](python/render.md) | `render`, `sections`, `slug`: plain text and sections from HTML and Markdown |
 | [`documents`](python/documents.md) | `read_document`, `DocumentError` |

@@ -20,7 +20,7 @@ channel it is not in (`not_in_channel`).
 
 | Element | Holds |
 |---|---|
-| `Agent` | A person, keyed by email |
+| `Agent` | A person, keyed by email, with `slack_id` (secondary identity `by_slack_id`) |
 | `SlackAccount` | Each user: `slack_id`, `team_id`, `email`, and the flags `deleted`, `is_admin`, `is_owner`, `is_primary_owner`, `is_restricted`, `is_ultra_restricted`, `is_bot`, `is_app_user`, `is_workflow_bot`, `is_invited_user`, `is_stranger`; `accountOf` its Agent |
 | `Channel` | Each conversation: `channel_id`, `name`, `is_private`, `is_im`, `is_mpim`, `is_archived`, `is_general` |
 | `memberOf` | Current members of a conversation |

@@ -20,6 +20,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 
 from graflo.lake import Lake
+from graflo.lake.text import text_hash
 from pydantic import BaseModel, ConfigDict
 
 from .documents import read_document
@@ -27,7 +28,7 @@ from .episodes import Episode, build_episodes
 from .index import index_config, list_runs, make_run_id, open_run
 from .kit import kits_root, load_kit
 from .lander import LandedRecord, segment_prefix
-from .records import TextUnit, place_texts, text_hash
+from .records import TextUnit, place_texts
 
 #: The installation, kit and connector an upload is indexed under.
 UPLOAD_INSTALLATION = "upload"

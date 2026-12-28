@@ -7,8 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-28
+
+### Changed
+
+- **Breaking:** needs graflo 2.3.1 (`graflo[bulk]>=2.3.1,<3`).
+- **Breaking:** texts are read by graflo: import `read_text`, `read_texts` and `text_hash` from
+  `graflo.lake.text` and pass a unit's `TextUnit.text_ref`; `IntegrityError` is its
+  `TextIntegrityError`, and `paths.resolve_pointer` is gone.
+- The Jira kit finds an issue's reporter and assignee by email, `Agent`'s key, no longer by
+  accountId; one whose email is hidden writes no edge.
+- **Breaking:** the Jira kit reads permission grants with their projects only: the
+  `permission_schemes` resource and its connector are gone, and so are the grants of a scheme no
+  project uses.
+- The Slack and Jira kits' message and comment rows name their author's `Agent` by its key only. The
+  users rows define it; Slack's now gives it `slack_id`.
+- The Slack and Jira kits' resources write only the edges their steps state (`infer_edges: false`).
+  Resources landed for their text or to drive another request have an empty pipeline.
+
 ### Fixed
 
+- The Jira kit recorded a comment's author as the reporter and the assignee of its issue. A graph
+  filled by 0.3.0 keeps those edges until it is filled again from empty.
+- A Slack message whose author has no visible email writes no keyless `Agent`.
 - A watermarked connector that declares `values` or a `parent` resumes from its watermark; the
   watermark is applied to the connector, so every request it makes carries it.
 
@@ -18,6 +39,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   in any Growgraph repository, covers this one), and pre-commit in CI.
 - `Emulator.snapshot()` and `Emulator.restore()`: save the emulator's state and put it back in
   place, on a running server too.
+- The Jira kit's `Issue` says whether it is a `subtask`, so a `parent_id` that names an epic is told
+  apart.
 
 ## [0.3.0] - 2026-12-16
 

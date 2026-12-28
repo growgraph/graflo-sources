@@ -849,7 +849,8 @@ class JiraFacade:
         every: dict[str, Any] = {
             "summary": view.summary,
             "status": self.status_bean(base, view.status),
-            "issuetype": self.named_bean(base, "issuetype", view.issue.issuetype),
+            "issuetype": self.named_bean(base, "issuetype", view.issue.issuetype)
+            | {"subtask": view.issue.parent is not None},
             "priority": self.named_bean(base, "priority", view.priority),
             "project": self.project_bean(emulator, base, project),
             "reporter": self.person_ref(emulator, base, view.issue.reporter),

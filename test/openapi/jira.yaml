@@ -323,7 +323,11 @@ components:
             properties:
                 summary: {type: string}
                 status: {$ref: '#/components/schemas/Named'}
-                issuetype: {$ref: '#/components/schemas/Named'}
+                issuetype:
+                    allOf: [$ref: '#/components/schemas/Named']
+                    required: [subtask]
+                    properties:
+                        subtask: {type: boolean}
                 priority: {$ref: '#/components/schemas/Named'}
                 project: {$ref: '#/components/schemas/Project'}
                 reporter: {type: [object, 'null']}
